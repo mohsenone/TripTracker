@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">قله‌یاب</string>
+    <string name="map">نقشه</string>
+    <string name="search">جستجو</string>
+    <string name="tracking">ترکینگ</string>
+    <string name="peaks_nearby">قله‌های نزدیک</string>
+    <string name="start_tracking">شروع ضبط مسیر</string>
+    <string name="stop_tracking">توقف ضبط</string>
+    <string name="elevation">ارتفاع</string>
+    <string name="distance">مسافت</string>
+    <string name="saved_tracks">مسیرهای ذخیره شده</string>
+    <string name="tools">ابزارها</string>
+    <string name="compass">قطب‌نما</string>
+    <string name="flashlight">چراغ‌قوه</string>
+    <string name="sos">اضطراری</string>
+    <string name="theme">پوسته</string>
+    <string name="offline">آفلاین</string>
+    <string name="checklist">چک‌لیست</string>
+    <string name="export_gpx">خروجی GPX</string>
+    <string name="sunrise_sunset">طلوع و غروب</string>
+</resources>

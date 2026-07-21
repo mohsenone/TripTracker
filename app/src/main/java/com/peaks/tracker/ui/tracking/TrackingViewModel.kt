@@ -1,0 +1,71 @@
+package com.peaks.tracker.ui.tracking
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import com.peaks.tracker.PeaksApplication
+import com.peaks.tracker.data.model.Track
+import com.peaks.tracker.data.util.GpxExporter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+
+data class TrackingListState(
+    val tracks: List<Track> = emptyList(),
+    val isLoading: Boolean = true
+)
+
+class TrackingViewModel(application: Application) : AndroidViewModel(application) {
+    private val trackRepository = PeaksApplication.from(application).container.trackRepository
+    private val _state = MutableStateFlow(TrackingListState())
+    val state: StateFlow<TrackingListState> = _state.asStateFlow()
+
+    init {
+        loadTracks()
+    }
+
+    fun loadTracks() {
+        _state.value = _state.value.copy(isLoading = true)
+        val tracks = trackRepository.getAllTracks()
+        _state.value = TrackingListState(
+            tracks = tracks.sortedByDescending { it.startTime },
+            isLoading = false
+        )
+    }
+
+    fun deleteTrack(trackId: String) {
+        trackRepository.deleteTrack(trackId)
+        loadTracks()
+    }
+
+    fun buildGpxShareIntent(track: Track): Intent? {
+        return try {
+            val ctx = getApplication<Application>()
+            val dir = File(ctx.cacheDir, "gpx").also { it.mkdirs() }
+            val file = File(dir, GpxExporter.fileName(track))
+            file.writeText(GpxExporter.toGpx(track), Charsets.UTF_8)
+            val uri: Uri = FileProvider.getUriForFile(
+                ctx,
+                "${ctx.packageName}.fileprovider",
+                file
+            )
+            Intent(Intent.ACTION_SEND).apply {
+                type = "application/gpx+xml"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, track.name)
+                putExtra(Intent.EXTRA_TEXT, "مسیر GPX از PeaksTracker: ${track.name}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } catch (_: Exception) {
+            // Fallback: share as plain text GPX
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/xml"
+                putExtra(Intent.EXTRA_TEXT, GpxExporter.toGpx(track))
+                putExtra(Intent.EXTRA_SUBJECT, track.name)
+            }
+        }
+    }
+}

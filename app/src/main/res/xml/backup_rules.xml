@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Exclude sensitive emergency contact data from cloud backup.
+  Theme and non-PII prefs may still be backed up.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="peaks_prefs.xml" />
+    <exclude domain="sharedpref" path="tracks.xml" />
+</full-backup-content>

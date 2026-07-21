@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PeaksTracker</string>
+    <string name="map">Map</string>
+    <string name="search">Search</string>
+    <string name="tracking">Tracking</string>
+    <string name="peaks_nearby">Nearby peaks</string>
+    <string name="start_tracking">Start tracking</string>
+    <string name="stop_tracking">Stop tracking</string>
+    <string name="elevation">Elevation</string>
+    <string name="distance">Distance</string>
+    <string name="saved_tracks">Saved tracks</string>
+    <string name="tools">Tools</string>
+    <string name="compass">Compass</string>
+    <string name="flashlight">Flashlight</string>
+    <string name="sos">SOS</string>
+    <string name="theme">Theme</string>
+    <string name="offline">Offline</string>
+    <string name="checklist">Checklist</string>
+    <string name="export_gpx">Export GPX</string>
+    <string name="sunrise_sunset">Sunrise &amp; Sunset</string>
+</resources>
