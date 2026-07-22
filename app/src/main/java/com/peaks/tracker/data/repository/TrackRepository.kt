@@ -4,6 +4,9 @@ import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.peaks.tracker.data.model.Track
+import com.peaks.tracker.data.util.GpxExporter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class TrackRepository(context: Context) {
     private val prefs = context.applicationContext
@@ -57,6 +60,10 @@ class TrackRepository(context: Context) {
         prefs.edit()
             .putString(KEY_ACTIVE, if (track != null) gson.toJson(track) else null)
             .apply()
+    }
+
+    suspend fun importTrackFromGpx(gpxContent: String): Track? = withContext(Dispatchers.IO) {
+        GpxExporter.fromGpx(gpxContent)
     }
 
     companion object {

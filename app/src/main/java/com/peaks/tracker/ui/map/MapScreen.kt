@@ -160,10 +160,10 @@ fun MapScreen(
                 AdvancedSearchPanel(
                     query = uiState.searchQuery,
                     isSearching = uiState.isSearching,
-                    results = uiState.searchResults.map { sr -> sr.peak },
+                    results = uiState.searchResults,
                     history = uiState.searchHistory,
                     error = uiState.searchError,
-                    minElevation = uiState.minElevationFilter ?: 0,
+                    minElevation = uiState.minElevationFilter,
                     onQueryChange = { viewModel.setSearchQuery(it) },
                     onSearch = { viewModel.searchPeaks() },
                     onResultClick = { peak ->
@@ -228,7 +228,7 @@ fun MapScreen(
                 }
             }
 
-            // Quick SOS FAB
+            // Quick SOS FAB (top-end)
             FloatingActionButton(
                 onClick = onNavigateToTools,
                 modifier = Modifier
@@ -349,7 +349,7 @@ fun MapScreen(
                     onViewDetails = { onNavigateToPeakInfo(peak) },
                     onTrackToPeak = {
                         viewModel.setTargetPeak(peak)
-                        if (!uiState.isTracking) viewModel.startTracking(peak.name ?: "قله")
+                        if (!uiState.isTracking) viewModel.startTracking(peak.name)
                         else viewModel.setTargetPeak(peak)
                         viewModel.clearSelection()
                     },
@@ -372,5 +372,914 @@ fun MapScreen(
     }
 }
 
-// The rest of the file (OsmMapView, buildPeakMarkerIcon, AdvancedSearchPanel, etc.) remains exactly the same as original.
-// Only the download button onClick was improved with the online check + Toast.
+@Composable
+private fun OsmMapView(
+    uiState: MapUiState,
+    followUser: Boolean,
+    onPeakClicked: (Peak) -> Unit,
+    onMapTap: (Double, Double) -> Unit,
+    onMapViewReady: (MapView) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var mapView by remember { mutableStateOf<MapView?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mapView?.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView?.onPause()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapView?.onDetach()
+        }
+    }
+
+    // Only re-bind heavy overlays when structural map data changes (not every GPS tick).
+    val overlayKey = remember(
+        uiState.peaks,
+        uiState.route,
+        uiState.driveRoute,
+        uiState.selectedTrail,
+        uiState.trails,
+        uiState.currentTrack?.waypoints?.size,
+        uiState.tappedPoint
+    ) {
+        listOf(
+            uiState.peaks.size,
+            uiState.peaks.map { it.id to it.elevation },
+            uiState.route.size,
+            uiState.driveRoute.size,
+            uiState.selectedTrail?.id,
+            uiState.trails.size,
+            uiState.currentTrack?.waypoints?.size,
+            uiState.tappedPoint
+        )
+    }
+
+    AndroidView(
+        // MapView has no intrinsic size — must fill the parent Box or the map is blank.
+        modifier = modifier.fillMaxSize(),
+        factory = { ctx ->
+            MapView(ctx).apply {
+                setTileSource(TileSourceFactory.MAPNIK)
+                setMultiTouchControls(true)
+                isTilesScaledToDpi = true
+                minZoomLevel = 4.0
+                maxZoomLevel = 19.0
+                controller.setZoom(13.0)
+                controller.setCenter(GeoPoint(uiState.userLat, uiState.userLon))
+
+                val locationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(ctx), this)
+                locationOverlay.enableMyLocation()
+                locationOverlay.enableFollowLocation()
+                overlays.add(locationOverlay)
+
+                val tapOverlay = object : org.osmdroid.views.overlay.Overlay() {
+                    override fun onSingleTapUp(e: android.view.MotionEvent?, mapView: MapView?): Boolean {
+                        if (e == null || mapView == null) return false
+                        val gp = mapView.projection.fromPixels(e.x.toInt(), e.y.toInt()) as? GeoPoint
+                            ?: return false
+                        onMapTap(gp.latitude, gp.longitude)
+                        return true
+                    }
+                }
+                overlays.add(tapOverlay)
+
+                mapView = this
+                onMapViewReady(this)
+            }
+        },
+        update = { mv ->
+            mv.overlays.filterIsInstance<MyLocationNewOverlay>().firstOrNull()?.apply {
+                if (followUser) enableFollowLocation() else disableFollowLocation()
+            }
+
+            // Skip full rebuild if only GPS card fields changed
+            val keyHash = overlayKey.hashCode()
+            val tag = mv.tag as? Int
+            if (tag == keyHash) {
+                return@AndroidView
+            }
+            mv.tag = keyHash
+
+            val toRemove = mv.overlays.filter {
+                (it is Marker && it.relatedObject != null) || it is Polyline
+            }
+            mv.overlays.removeAll(toRemove)
+
+            for (peak in uiState.peaks) {
+                val marker = Marker(mv).apply {
+                    position = GeoPoint(peak.lat, peak.lon)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    icon = buildPeakMarkerIcon(context, peak.name ?: "قله")
+                    title = peak.name ?: "قله"
+                    snippet = if (peak.elevation != null) "${peak.elevation.toInt()}m" else "ارتفاع؟"
+                    relatedObject = peak.id
+                    setOnMarkerClickListener { _, _ ->
+                        onPeakClicked(peak)
+                        true
+                    }
+                }
+                mv.overlays.add(marker)
+            }
+
+            if (uiState.driveRoute.isNotEmpty()) {
+                val pts = uiState.driveRoute.map { GeoPoint(it.lat, it.lon) }
+                val line = Polyline().apply {
+                    setPoints(pts)
+                    outlinePaint.apply {
+                        color = AndroidColor.parseColor("#1565C0")
+                        strokeWidth = 6f
+                    }
+                }
+                mv.overlays.add(line)
+            }
+
+            uiState.selectedTrail?.let { trail ->
+                val pts = trail.points.map { GeoPoint(it.lat, it.lon) }
+                val line = Polyline().apply {
+                    setPoints(pts)
+                    outlinePaint.apply {
+                        color = AndroidColor.parseColor("#2E7D32")
+                        strokeWidth = 7f
+                    }
+                }
+                mv.overlays.add(line)
+            }
+
+            if (uiState.selectedTrail == null) {
+                for (trail in uiState.trails) {
+                    val pts = trail.points.map { GeoPoint(it.lat, it.lon) }
+                    val line = Polyline().apply {
+                        setPoints(pts)
+                        outlinePaint.apply {
+                            color = AndroidColor.parseColor("#66BB6A")
+                            strokeWidth = 3f
+                            alpha = 120
+                        }
+                    }
+                    mv.overlays.add(line)
+                }
+            }
+
+            if (uiState.route.isNotEmpty() && uiState.selectedTrail == null) {
+                val pts = uiState.route.map { GeoPoint(it.lat, it.lon) }
+                val line = Polyline().apply {
+                    setPoints(pts)
+                    outlinePaint.apply {
+                        color = AndroidColor.parseColor("#3F51B5")
+                        strokeWidth = 5f
+                    }
+                }
+                mv.overlays.add(line)
+            }
+
+            val track = uiState.currentTrack
+            if (track != null && track.waypoints.size >= 2) {
+                val geoPoints = track.waypoints.map { GeoPoint(it.lat, it.lon, it.elevation) }
+                val polyline = Polyline().apply {
+                    setPoints(geoPoints)
+                    outlinePaint.apply {
+                        color = AndroidColor.parseColor("#4CAF50")
+                        strokeWidth = 7f
+                    }
+                }
+                mv.overlays.add(polyline)
+            }
+
+            uiState.tappedPoint?.let { tp ->
+                val marker = Marker(mv).apply {
+                    position = GeoPoint(tp.lat, tp.lon)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    icon = buildDotMarker(context)
+                    relatedObject = "tap"
+                }
+                mv.overlays.add(marker)
+            }
+
+            mv.invalidate()
+        }
+    )
+}
+
+/** Cache peak marker drawables to avoid reallocating bitmaps on every overlay rebuild. */
+private val peakMarkerCache = ConcurrentHashMap<String, Drawable>()
+
+private fun buildPeakMarkerIcon(context: android.content.Context, label: String = "قله"): Drawable {
+    val cacheKey = label.take(14)
+    peakMarkerCache[cacheKey]?.let { return it }
+
+    val w = 160
+    val h = 140
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint().apply { isAntiAlias = true }
+
+    val cx = w / 2f
+    val triTop = 18f
+    val triBottom = 104f
+
+    paint.color = AndroidColor.argb(50, 0, 0, 0)
+    canvas.drawCircle(cx, triBottom - 4f, 20f, paint)
+
+    paint.color = AndroidColor.parseColor("#FF5722")
+    paint.style = Paint.Style.FILL
+    val path = Path().apply {
+        moveTo(cx, triTop)
+        lineTo(w - 22f, triBottom)
+        lineTo(22f, triBottom)
+        close()
+    }
+    canvas.drawPath(path, paint)
+
+    paint.style = Paint.Style.STROKE
+    paint.color = AndroidColor.WHITE
+    paint.strokeWidth = 4f
+    canvas.drawPath(path, paint)
+
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.WHITE
+    val snow = Path().apply {
+        moveTo(cx, triTop)
+        lineTo(cx + 16f, 50f)
+        lineTo(cx + 5f, 44f)
+        lineTo(cx - 5f, 52f)
+        lineTo(cx - 16f, 44f)
+        close()
+    }
+    canvas.drawPath(snow, paint)
+
+    val labelY = triBottom + 20f
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.parseColor("#FFF3E0")
+    val tw = if (label.length > 8) w - 16f else w - 40f
+    val left = (w - tw) / 2f
+    val rect = android.graphics.RectF(left, labelY, left + tw, labelY + 26f)
+    canvas.drawRoundRect(rect, 8f, 8f, paint)
+    paint.color = AndroidColor.parseColor("#E65100")
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2f
+    canvas.drawRoundRect(rect, 8f, 8f, paint)
+
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.parseColor("#E65100")
+    paint.textSize = 22f
+    paint.typeface = Typeface.DEFAULT_BOLD
+    paint.textAlign = Paint.Align.CENTER
+    val display = if (label.length > 14) label.take(13) + "…" else label
+    canvas.drawText(display, cx, labelY + 19f, paint)
+
+    val drawable = BitmapDrawable(context.resources, bitmap)
+    peakMarkerCache[cacheKey] = drawable
+    // Cap cache size for memory safety
+    if (peakMarkerCache.size > 80) {
+        val first = peakMarkerCache.keys.firstOrNull()
+        if (first != null) peakMarkerCache.remove(first)
+    }
+    return drawable
+}
+
+private fun buildDotMarker(context: android.content.Context): Drawable {
+    val size = 48
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint().apply { isAntiAlias = true }
+    paint.color = AndroidColor.parseColor("#E91E63")
+    canvas.drawCircle(size / 2f, size / 2f, 16f, paint)
+    paint.color = AndroidColor.WHITE
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 4f
+    canvas.drawCircle(size / 2f, size / 2f, 16f, paint)
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+@Composable
+private fun AdvancedSearchPanel(
+    query: String,
+    isSearching: Boolean,
+    results: List<SearchResult>,
+    history: List<String>,
+    error: String?,
+    minElevation: Int?,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onResultClick: (Peak) -> Unit,
+    onHistoryClick: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onMinElev: (Int?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                label = { Text("جستجوی زنده قله / مکان…") },
+                placeholder = { Text("دماوند، علم‌کوه، سبلان…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = {
+                    Row {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Filled.Clear, "پاک")
+                            }
+                        }
+                        if (isSearching) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .padding(2.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            IconButton(onClick = onSearch) {
+                                Icon(Icons.Filled.TravelExplore, "جستجو")
+                            }
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() })
+            )
+
+            Spacer(Modifier.height(8.dp))
+            Text("فیلتر حداقل ارتفاع", style = MaterialTheme.typography.labelMedium)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(null to "همه", 2000 to "+۲۰۰۰م", 3000 to "+۳۰۰۰م", 4000 to "+۴۰۰۰م")
+                    .forEach { (value, label) ->
+                        FilterChip(
+                            selected = minElevation == value,
+                            onClick = { onMinElev(value) },
+                            label = { Text(label, fontSize = 12.sp) }
+                        )
+                    }
+            }
+
+            if (history.isNotEmpty() && query.length < 2) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("تاریخچه", style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = onClearHistory) { Text("پاک کردن") }
+                }
+                history.take(6).forEach { h ->
+                    Text(
+                        h,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onHistoryClick(h) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            when {
+                results.isNotEmpty() -> {
+                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                        items(results, key = { "${it.peak.id}_${it.peak.name}" }) { result ->
+                            val peak = result.peak
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onResultClick(peak) }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Terrain, null, tint = Color(0xFFE65100))
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(peak.name ?: "قله", fontWeight = FontWeight.Medium)
+                                    Row {
+                                        if (peak.elevation != null) {
+                                            Text(
+                                                "${peak.elevation.toInt()} م",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        result.distanceMeters?.let { d ->
+                                            Text(
+                                                "  ·  ${GeoUtils.formatDistance(d)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                                Icon(Icons.Filled.ChevronLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+                error != null && query.length >= 2 && !isSearching -> {
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                }
+                query.length in 1..1 -> {
+                    Text(
+                        "حداقل ۲ حرف وارد کنید…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                Text("بستن")
+            }
+        }
+    }
+}
+
+@Composable
+private fun GpsElevationCard(
+    altitude: Double?,
+    source: String,
+    hasFix: Boolean,
+    accuracy: Float,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (hasFix) Icons.Filled.GpsFixed else Icons.Filled.GpsNotFixed,
+                null,
+                tint = if (hasFix) MaterialTheme.colorScheme.primary else Color(0xFF9E9E9E)
+            )
+            Spacer(Modifier.width(8.dp))
+            Column {
+                Text(
+                    text = if (altitude != null && altitude > 0) "${altitude.toInt()} متر" else "--- متر",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "ارتفاع ${
+                            when (source) {
+                                "gps" -> "از GPS"
+                                "api" -> "از اینترنت"
+                                else -> "—"
+                            }
+                        }",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hasFix && accuracy > 0) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "±${accuracy.toInt()}م",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9E9E9E)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TargetCard(
+    peak: Peak,
+    routeDistance: Double? = null,
+    isLoadingRoute: Boolean = false,
+    userAltitude: Double? = null,
+    distanceMeters: Double? = null,
+    bearing: Double? = null,
+    onClear: () -> Unit = {}
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.95f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Flag, null, tint = Color(0xFFE65100))
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "مقصد: ${peak.name ?: "قله"}",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFE65100)
+                )
+                if (peak.elevation != null) {
+                    Text("ارتفاع: ${peak.elevation.toInt()} متر", fontSize = 12.sp)
+                    val base = userAltitude ?: 0.0
+                    if (base > 0) {
+                        val gain = peak.elevation - base
+                        Text(
+                            "صعود نسبی: ${gain.toInt()} متر",
+                            fontSize = 12.sp,
+                            color = Color(0xFFE65100)
+                        )
+                    }
+                }
+                if (distanceMeters != null) {
+                    Text(
+                        "فاصله: ${GeoUtils.formatDistance(distanceMeters)}" +
+                                (bearing?.let { " · ${it.toInt()}° ${GeoUtils.cardinalFa(it)}" } ?: ""),
+                        fontSize = 12.sp,
+                        color = Color(0xFFE65100)
+                    )
+                    Text(
+                        "زمان: ${GeoUtils.formatDurationMinutes(GeoUtils.walkingMinutes(distanceMeters))}",
+                        fontSize = 12.sp
+                    )
+                }
+                if (isLoadingRoute) {
+                    Text("در حال مسیریابی…", fontSize = 12.sp, color = Color(0xFFE65100))
+                } else if (routeDistance != null && routeDistance > 0) {
+                    Text(
+                        "مسیر: ${GeoUtils.formatDistance(routeDistance)}",
+                        fontSize = 12.sp,
+                        color = Color(0xFFE65100)
+                    )
+                }
+            }
+            IconButton(onClick = onClear) {
+                Icon(Icons.Filled.Close, "پاک کردن مقصد", tint = Color(0xFFE65100))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackingInfoCard(track: Track?) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("🔴 در حال ضبط", color = Color(0xFFE53935), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            if (track != null) {
+                Spacer(Modifier.height(4.dp))
+                Text("مسافت: ${GeoUtils.formatDistance(track.distance)}", fontSize = 12.sp)
+                Text("نقاط: ${track.waypoints.size}", fontSize = 12.sp)
+                if (track.waypoints.isNotEmpty()) {
+                    Text("صعود: ${track.elevationGain.toInt()}م", fontSize = 12.sp)
+                    val cur = track.currentElevation
+                    if (cur > 0) Text("ارتفاع فعلی: ${cur.toInt()} متر", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TappedElevationCard(
+    lat: Double,
+    lon: Double,
+    elevation: Double?,
+    isLoading: Boolean,
+    userLat: Double,
+    userLon: Double,
+    onClose: () -> Unit
+) {
+    val dist = GeoUtils.haversineMeters(userLat, userLon, lat, lon)
+    val bearing = GeoUtils.bearingDegrees(userLat, userLon, lat, lon)
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.95f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Place, null, tint = Color(0xFFC2185B))
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("نقطه انتخابی", fontWeight = FontWeight.Bold, color = Color(0xFFC2185B))
+                if (isLoading) {
+                    Text("در حال دریافت ارتفاع…", fontSize = 12.sp)
+                } else {
+                    Text(
+                        "ارتفاع: ${if (elevation != null && elevation > 0) "${elevation.toInt()} متر" else "نامشخص"}",
+                        fontSize = 12.sp
+                    )
+                }
+                Text(
+                    "فاصله: ${GeoUtils.formatDistance(dist)} · سمت: ${bearing.toInt()}°",
+                    fontSize = 12.sp
+                )
+                Text(
+                    "${DecimalFormat("#.####").format(lat)}, ${DecimalFormat("#.####").format(lon)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "بستن") }
+        }
+    }
+}
+
+@Composable
+private fun PeakInfoPopup(
+    peak: Peak,
+    isTracking: Boolean,
+    routeDistance: Double?,
+    isLoadingRoute: Boolean,
+    trails: List<Trail>,
+    isLoadingTrails: Boolean,
+    selectedTrailId: Long?,
+    driveDistance: Double?,
+    isLoadingDrive: Boolean,
+    distanceMeters: Double?,
+    bearing: Double?,
+    onSelectTrail: (Trail) -> Unit,
+    onDismiss: () -> Unit,
+    onViewDetails: () -> Unit,
+    onTrackToPeak: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.padding(16.dp),
+        shape = RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = peak.name ?: "قله نامشخص",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, "بستن")
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            if (peak.elevation != null) {
+                Text(
+                    text = "ارتفاع: ${peak.elevation.toInt()} متر",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Text(
+                    "در حال دریافت ارتفاع…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            // Live distance estimator on selected peak
+            if (distanceMeters != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Straighten, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "فاصله خط مستقیم: ${GeoUtils.formatDistance(distanceMeters)}" +
+                                (bearing?.let { " · ${it.toInt()}° ${GeoUtils.cardinalFa(it)}" } ?: ""),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                val mins = GeoUtils.walkingMinutes(distanceMeters)
+                Text("زمان تقریبی: ${if (mins >= 60) "${mins / 60}س ${mins % 60}د" else "$mins دقیقه"}", fontSize = 12.sp)
+            }
+            Text(
+                text = "${DecimalFormat("#.####").format(peak.lat)}, ${DecimalFormat("#.####").format(peak.lon)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            if (isLoadingRoute) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("در حال محاسبه مسیر پیمایش…", fontSize = 12.sp)
+                }
+            } else if (routeDistance != null && routeDistance > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Hiking, null, tint = Color(0xFF3F51B5))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "مسیر پیمایش: ${GeoUtils.formatDistance(routeDistance)}",
+                        fontSize = 12.sp,
+                        color = Color(0xFF3F51B5)
+                    )
+                }
+            }
+
+            if (isLoadingDrive) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("در حال مسیریابی ماشین…", fontSize = 12.sp, color = Color(0xFF1565C0))
+                }
+            } else if (driveDistance != null && driveDistance > 0) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.DirectionsCar, null, tint = Color(0xFF1565C0))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "مسیر ماشین تا شروع: ${GeoUtils.formatDistance(driveDistance)}",
+                        fontSize = 12.sp,
+                        color = Color(0xFF1565C0)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "مسیرهای پیمایش (${trails.size})",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = Color(0xFF2E7D32)
+            )
+            if (isLoadingTrails) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("در حال بارگذاری مسیرها…", fontSize = 12.sp)
+                }
+            } else if (trails.isEmpty()) {
+                Text(
+                    "مسیر پیمایشی در OSM ثبت نشده",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                val scroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 160.dp)
+                        .verticalScroll(scroll)
+                ) {
+                    trails.forEach { trail ->
+                        val isSel = trail.id == selectedTrailId
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { onSelectTrail(trail) },
+                            label = {
+                                Text(
+                                    trail.name ?: "مسیر بدون نام",
+                                    fontSize = 12.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Hiking, null)
+                            },
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Button(
+                onClick = onTrackToPeak,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100))
+            ) {
+                Icon(Icons.Filled.Directions, null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (isTracking) "مسیریابی به این قله" else "شروع مسیر تا این قله")
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onViewDetails, modifier = Modifier.fillMaxWidth()) {
+                Text("اطلاعات کامل")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeaksSidebar(
+    peaks: List<Peak>,
+    isLoading: Boolean,
+    userLat: Double,
+    userLon: Double,
+    onPeakClick: (Peak) -> Unit,
+    onDismiss: () -> Unit,
+    error: String?
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.4f))
+            .clickable(onClick = onDismiss)
+    ) {
+        Surface(
+            modifier = Modifier
+                .width(320.dp)
+                .fillMaxHeight()
+                .align(Alignment.CenterStart),
+            shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "قله‌های نزدیک",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                if (isLoading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                } else {
+                    LazyColumn {
+                        items(peaks, key = { it.id }) { peak ->
+                            PeakListItem(
+                                peak = peak,
+                                distanceM = GeoUtils.haversineMeters(userLat, userLon, peak.lat, peak.lon),
+                                onClick = { onPeakClick(peak) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeakListItem(peak: Peak, distanceM: Double, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Terrain, null, tint = Color(0xFFE65100))
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(text = peak.name ?: "قله", fontWeight = FontWeight.Medium)
+                Text(
+                    text = buildString {
+                        if (peak.elevation != null) append("${peak.elevation.toInt()} م · ")
+                        append(GeoUtils.formatDistance(distanceM))
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineBanner(text: String, color: Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(color.copy(alpha = 0.92f))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = text, color = Color.White, fontWeight = FontWeight.Bold)
+    }
+}

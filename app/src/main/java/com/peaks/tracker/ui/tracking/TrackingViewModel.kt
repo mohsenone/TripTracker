@@ -68,4 +68,12 @@ class TrackingViewModel(application: Application) : AndroidViewModel(application
             }
         }
     }
+
+    fun importTrackFromGpx(gpxContent: String) {
+        val track = GpxExporter.fromGpx(gpxContent)
+        if (track != null) {
+            trackRepository.saveTrack(track)
+            loadTracks()
+        }
+    }
 }

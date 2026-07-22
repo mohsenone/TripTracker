@@ -1,18 +1,24 @@
 package com.peaks.tracker.data.repository
 
+import android.content.Context
 import com.peaks.tracker.data.api.ApiClients
 import com.peaks.tracker.data.model.GeoPoint2
 import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.model.SearchResult
 import com.peaks.tracker.data.model.Trail
 import com.peaks.tracker.data.util.GeoUtils
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-class PeakRepository {
+class PeakRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("peak_repo", Context.MODE_PRIVATE)
+    private val gson = Gson()
 
     // ==================== In-Memory Cache with TTL ====================
     private val memoryCache = ConcurrentHashMap<String, CacheEntry<Any>>()
@@ -48,12 +54,19 @@ class PeakRepository {
 
     private fun searchKey(query: String, lat: Double, lon: Double): String {
         val q = query.lowercase().trim().take(40)
-        return "search:$q:${locationKey(lat, lon)}"
+        // Distinct prefix from liveSearchKey to avoid List<Peak> / List<SearchResult> collisions
+        return "peaks_search:$q:${locationKey(lat, lon)}"
+    }
+
+    private fun liveSearchKey(query: String, lat: Double, lon: Double): String {
+        val q = query.lowercase().trim().take(40)
+        return "live_search:$q:${locationKey(lat, lon)}"
     }
 
     private fun routeKey(profile: String, sLat: Double, sLon: Double, eLat: Double, eLon: Double): String {
         return "route:$profile:${locationKey(sLat, sLon, 4)}:${locationKey(eLat, eLon, 4)}"
     }
+
     // ============================================================
 
     private fun viewboxAround(lat: Double, lon: Double, spanKm: Double = 60.0): String {
@@ -118,7 +131,7 @@ class PeakRepository {
         val q = query.trim()
         if (q.length < 2) return@withContext emptyList()
 
-        val key = searchKey(q, lat, lon)
+        val key = liveSearchKey(q, lat, lon)
         getFromCache<List<SearchResult>>(key)?.let { return@withContext it }
 
         try {
@@ -151,7 +164,7 @@ class PeakRepository {
         }
     }
 
-    private suspend fun getRoute(
+    suspend fun getRoute(
         profile: String,
         startLat: Double, startLon: Double,
         endLat: Double, endLon: Double
@@ -175,15 +188,74 @@ class PeakRepository {
         }
     }
 
+    // Get route with offline cache support (for offline use)
+    suspend fun getRouteWithOfflineCache(
+        profile: String,
+        startLat: Double, startLon: Double,
+        endLat: Double, endLon: Double
+    ): List<GeoPoint2>? {
+        // First try cache
+        val key = routeKey(profile, startLat, startLon, endLat, endLon)
+        val cached = getFromCache<List<GeoPoint2>>(key)
+        if (cached != null) return cached
+
+        // Try online
+        val route = getRoute(profile, startLat, startLon, endLat, endLon)
+        if (route != null) return route
+
+        // Try local database for offline routes
+        return withContext(Dispatchers.IO) {
+            try {
+                val json = prefs.getString("offline_routes", null) ?: return@withContext null
+                val type = object : TypeToken<Map<String, String>>() {}.type
+                val map = gson.fromJson<Map<String, String>>(json, type) ?: return@withContext null
+                val key = routeKey(profile, startLat, startLon, endLat, endLon)
+                map[key]?.let {
+                    val type = object : TypeToken<List<GeoPoint2>>() {}.type
+                    gson.fromJson<List<GeoPoint2>>(it, type)
+                }
+            } catch (_: Exception) { null }
+        }
+    }
+
+    // Save route for offline use
+    suspend fun saveRouteForOffline(
+        profile: String,
+        startLat: Double, startLon: Double,
+        endLat: Double, endLon: Double,
+        route: List<GeoPoint2>
+    ) {
+        withContext(Dispatchers.IO) {
+            try {
+                val json = prefs.getString("offline_routes", null) ?: "{}"
+                val type = object : TypeToken<Map<String, String>>() {}.type
+                val map = gson.fromJson<Map<String, String>>(json, type)?.toMutableMap() ?: mutableMapOf()
+                val key = routeKey(profile, startLat, startLon, endLat, endLon)
+                map[key] = gson.toJson(route)
+                prefs.edit().putString("offline_routes", gson.toJson(map)).apply()
+            } catch (_: Exception) { }
+        }
+    }
+
     suspend fun getWalkingRoute(
         startLat: Double, startLon: Double,
         endLat: Double, endLon: Double
     ): List<GeoPoint2>? = getRoute("foot", startLat, startLon, endLat, endLon)
 
+    suspend fun getWalkingRouteWithOfflineCache(
+        startLat: Double, startLon: Double,
+        endLat: Double, endLon: Double
+    ): List<GeoPoint2>? = getRouteWithOfflineCache("foot", startLat, startLon, endLat, endLon)
+
     suspend fun getDrivingRoute(
         startLat: Double, startLon: Double,
         endLat: Double, endLon: Double
     ): List<GeoPoint2>? = getRoute("driving", startLat, startLon, endLat, endLon)
+
+    suspend fun getDrivingRouteWithOfflineCache(
+        startLat: Double, startLon: Double,
+        endLat: Double, endLon: Double
+    ): List<GeoPoint2>? = getRouteWithOfflineCache("driving", startLat, startLon, endLat, endLon)
 
     suspend fun getTrails(lat: Double, lon: Double, radiusMeters: Double = 8000.0): List<Trail> =
         withContext(Dispatchers.IO) {
@@ -207,14 +279,14 @@ class PeakRepository {
                 try {
                     val resp = ApiClients.overpassApi.queryWithBase(base + "interpreter", q)
                     val elements = resp.elements ?: continue
-                    val trails = elements.mapNotNull { el ->
-                        val geom = el.geometry ?: return@mapNotNull null
-                        val pts = geom.mapNotNull { g ->
-                            val glat = g.lat ?: return@mapNotNull null
-                            val glon = g.lon ?: return@mapNotNull null
+                    val trails = elements.mapNotNull element@{ el ->
+                        val geom = el.geometry ?: return@element null
+                        val pts = geom.mapNotNull point@{ g ->
+                            val glat = g.lat ?: return@point null
+                            val glon = g.lon ?: return@point null
                             GeoPoint2(glat, glon)
                         }
-                        if (pts.size < 2) return@mapNotNull null
+                        if (pts.size < 2) return@element null
                         val tags = el.tags ?: emptyMap()
                         Trail(
                             id = el.id ?: 0L,

@@ -1,6 +1,7 @@
 package com.peaks.tracker
 
 import android.app.Application
+import android.content.Context
 import com.peaks.tracker.di.AppContainer
 import org.osmdroid.config.Configuration
 import java.io.File
@@ -13,6 +14,10 @@ class PeaksApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+
+        // Load osmdroid configuration from shared preferences first (required for tile cache I/O).
+        val osmPrefs = getSharedPreferences("osmdroid", Context.MODE_PRIVATE)
+        Configuration.getInstance().load(this, osmPrefs)
 
         // Offline cache: store map tiles on disk so they survive app restarts
         // and can be reused without network (after an explicit download).

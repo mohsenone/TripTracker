@@ -1,6 +1,12 @@
 package com.peaks.tracker.ui.tracking
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.DocumentsContract
+import androidx.activity.result.ActivityResultCallback
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,9 +25,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.peaks.tracker.data.model.Track
-import com.peaks.tracker.data.util.GeoUtils
+import com.peaks.tracker.data.util.GpxExporter
+import java.io.InputStream
+import java.nio.charset.Charsets
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.text.Charsets
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,6 +41,24 @@ fun TrackingListScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    // Launcher for picking a GPX file
+    val pickGpxLauncher: ActivityResultLauncher<String> = remember {
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            uri?.let {
+                val input: InputStream? = try {
+                    contentResolver.openInputStream(it)
+                } catch (e: Exception) {
+                    null
+                }
+                input?.use { stream ->
+                    val bytes = stream.readBytes()
+                    val gpxString = String(bytes, Charsets.UTF_8)
+                    viewModel.importTrackFromGpx(gpxString)
+                }
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -39,6 +66,11 @@ fun TrackingListScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "بازگشت")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { pickGpxLauncher.launch("application/gpx+xml") }) {
+                        Icon(Icons.Filled.FolderOpen, "وارد کردن GPX")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -175,7 +207,7 @@ private fun TrackCard(
     }
 }
 
-@Composable
+@Composer
 private fun StatItem(label: String, value: String) {
     Column {
         Text(

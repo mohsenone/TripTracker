@@ -10,8 +10,8 @@ import com.peaks.tracker.data.sensors.CompassSensor
 import com.peaks.tracker.data.util.PrefsManager
 
 /**
- * Lightweight service locator.
- * Updated to pass NetworkMonitor to OfflineMapManager.
+ * Lightweight service locator for shared dependencies.
+ * NetworkMonitor is created before OfflineMapManager so download online-checks work.
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -21,8 +21,8 @@ class AppContainer(context: Context) {
     val trackRepository: TrackRepository by lazy { TrackRepository(appContext) }
     val locationService: LocationService by lazy { LocationService(appContext) }
     val networkMonitor: NetworkMonitor by lazy { NetworkMonitor(appContext) }
-    val offlineMapManager: OfflineMapManager by lazy { 
-        OfflineMapManager(appContext, networkMonitor) 
+    val offlineMapManager: OfflineMapManager by lazy {
+        OfflineMapManager(appContext, networkMonitor)
     }
     val compassSensor: CompassSensor by lazy { CompassSensor(appContext) }
 }

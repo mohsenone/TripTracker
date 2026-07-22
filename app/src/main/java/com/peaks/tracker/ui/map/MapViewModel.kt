@@ -292,6 +292,28 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loadRouteToPeak(peak: Peak) {
+        val s = _uiState.value
+        // Always use current GPS location if available, fallback to last known
+        val startLat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
+        val startLon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
+        if (startLat == 0.0 && startLon == 0.0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingRoute = true) }
+            // Use offline-capable route fetching
+            val route = peakRepository.getWalkingRouteWithOfflineCache(startLat, startLon, peak.lat, peak.lon)
+            _uiState.update {
+                it.copy(
+                    route = route ?: emptyList(),
+                    routeDistance = route?.let { pts -> computeRouteDistance(pts) },
+                    isLoadingRoute = false
+                )
+            }
+            // Save for offline use
+            route?.let { peakRepository.saveRouteForOffline("foot", startLat, startLon, peak.lat, peak.lon, it) }
+        }
+    }
+
     fun loadTrails(peak: Peak) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingTrails = true) }
@@ -303,6 +325,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTrail(trail: Trail) {
         val s = _uiState.value
         val peak = s.selectedPeak ?: s.targetPeak ?: return
+        // Always use GPS location if available
         val startLat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
         val startLon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
         val trailStart = trail.points.firstOrNull() ?: return
@@ -312,7 +335,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         if (startLat != 0.0 || startLon != 0.0) {
             viewModelScope.launch {
                 _uiState.update { it.copy(isLoadingDrive = true) }
-                val drive = peakRepository.getDrivingRoute(
+                val drive = peakRepository.getDrivingRouteWithOfflineCache(
                     startLat, startLon, trailStart.lat, trailStart.lon
                 )
                 _uiState.update {
@@ -322,24 +345,6 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         isLoadingDrive = false
                     )
                 }
-            }
-        }
-    }
-
-    fun loadRouteToPeak(peak: Peak) {
-        val s = _uiState.value
-        val startLat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
-        val startLon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
-        if (startLat == 0.0 && startLon == 0.0) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingRoute = true) }
-            val route = peakRepository.getWalkingRoute(startLat, startLon, peak.lat, peak.lon)
-            _uiState.update {
-                it.copy(
-                    route = route ?: emptyList(),
-                    routeDistance = route?.let { pts -> computeRouteDistance(pts) },
-                    isLoadingRoute = false
-                )
             }
         }
     }

@@ -22,9 +22,7 @@ object GpxExporter {
             """<gpx version="1.1" creator="PeaksTracker" """ +
                     """xmlns="http://www.topografix.com/GPX/1/1" """ +
                     """xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" """ +
-                    """xsi:schemaLocation="http://www.topografix.com/GPX/1/1 """ +
-                    """http://www.topografix.com/GPX/1/1/gpx.xsd">"""
-        )
+                    """xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">""")
         sb.appendLine("  <metadata>")
         sb.appendLine("    <name>${escapeXml(track.name)}</name>")
         sb.appendLine("    <time>${isoFormat.format(Date(track.startTime))}</time>")
@@ -52,16 +50,16 @@ object GpxExporter {
     fun fileName(track: Track): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(track.startTime))
         val safe = (track.name.ifBlank { "track" })
-            .replace(Regex("[^\\w\\u0600-\\u06FF\\- ]"), "")
+            .replace(Regex("[^\\\\w\\\\u0600-\\\\u06FF\\\\- ]"), "")
             .replace(" ", "_")
             .take(40)
         return "PeaksTracker_${safe}_$stamp.gpx"
     }
 
     private fun escapeXml(s: String): String =
-        s.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
+        s.replace("&", "&")
+            .replace("<", "<")
+            .replace(">", ">")
+            .replace('\"', """)
             .replace("'", "&apos;")
 }
