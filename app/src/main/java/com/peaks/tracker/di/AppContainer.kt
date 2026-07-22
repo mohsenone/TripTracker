@@ -17,7 +17,7 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     val prefs: PrefsManager by lazy { PrefsManager(appContext) }
-    val peakRepository: PeakRepository by lazy { PeakRepository() }
+    val peakRepository: PeakRepository by lazy { PeakRepository(appContext) }
     val trackRepository: TrackRepository by lazy { TrackRepository(appContext) }
     val locationService: LocationService by lazy { LocationService(appContext) }
     val networkMonitor: NetworkMonitor by lazy { NetworkMonitor(appContext) }

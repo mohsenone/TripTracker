@@ -1,11 +1,9 @@
 package com.peaks.tracker.ui.tracking
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
-import android.provider.DocumentsContract
-import androidx.activity.result.ActivityResultCallback
-import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,12 +23,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.peaks.tracker.data.model.Track
+import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.data.util.GpxExporter
 import java.io.InputStream
-import java.nio.charset.Charsets
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.*
-import kotlin.text.Charsets
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,19 +40,17 @@ fun TrackingListScreen(
     val context = LocalContext.current
 
     // Launcher for picking a GPX file
-    val pickGpxLauncher: ActivityResultLauncher<String> = remember {
-        registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-            uri?.let {
-                val input: InputStream? = try {
-                    contentResolver.openInputStream(it)
-                } catch (e: Exception) {
-                    null
-                }
-                input?.use { stream ->
-                    val bytes = stream.readBytes()
-                    val gpxString = String(bytes, Charsets.UTF_8)
-                    viewModel.importTrackFromGpx(gpxString)
-                }
+    val pickGpxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        uri?.let {
+            val input: InputStream? = try {
+                context.contentResolver.openInputStream(it)
+            } catch (e: Exception) {
+                null
+            }
+            input?.use { stream ->
+                val bytes = stream.readBytes()
+                val gpxString = String(bytes, StandardCharsets.UTF_8)
+                viewModel.importTrackFromGpx(gpxString)
             }
         }
     }
@@ -207,7 +203,7 @@ private fun TrackCard(
     }
 }
 
-@Composer
+@Composable
 private fun StatItem(label: String, value: String) {
     Column {
         Text(
