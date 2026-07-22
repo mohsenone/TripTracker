@@ -74,6 +74,8 @@ dependencies {
 
     // osmdroid for OpenStreetMap
     implementation("org.osmdroid:osmdroid-android:6.1.18")
+    // MBTiles support for offline maps (included in osmdroid-android)
+    // implementation("org.osmdroid:osmdroid-mbtiles:6.1.18")
 
     // Retrofit for APIs (Overpass + Open-Elevation + Nominatim + OSRM)
     implementation("com.squareup.retrofit2:retrofit:2.9.0")

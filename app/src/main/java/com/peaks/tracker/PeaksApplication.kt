@@ -28,7 +28,7 @@ class PeaksApplication : Application() {
             // Keep tiles cached indefinitely (don't auto-prune).
             expirationOverrideDuration = Long.MAX_VALUE
             // OSM tile usage policy requires an identifying user agent.
-            userAgentValue = "PeaksTracker/2.1 (${packageName})"
+            userAgentValue = "PeaksTracker/2.2 (${packageName})"
             tileDownloadThreads = 2
             tileFileSystemThreads = 4
             tileDownloadMaxQueueSize = 40

@@ -39,10 +39,12 @@ import com.peaks.tracker.ui.theme.EmergencyRed
 import com.peaks.tracker.ui.theme.ThemeMode
 import kotlin.math.cos
 import kotlin.math.sin
+import android.content.Context
+import java.io.File
 
 enum class ToolPage {
     HUB, COMPASS, FLASHLIGHT, SOS, DISTANCE, ALTIMETER,
-    CONVERTER, SUN, CHECKLIST, PACE, SETTINGS
+    CONVERTER, SUN, CHECKLIST, PACE, SETTINGS, OFFLINE_MAPS
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,6 +76,7 @@ fun ToolsScreen(
                             ToolPage.CHECKLIST -> "چک‌لیست سفر"
                             ToolPage.PACE -> "ماشین‌حساب pace"
                             ToolPage.SETTINGS -> "تنظیمات"
+                            ToolPage.OFFLINE_MAPS -> "نقشه‌های آفلاین"
                         }
                     )
                 },
@@ -175,6 +178,12 @@ fun ToolsScreen(
                 onThemeChange = onThemeChange,
                 walkingSpeed = state.walkingSpeedKmh,
                 onSpeed = viewModel::setWalkingSpeed
+            )
+            ToolPage.OFFLINE_MAPS -> OfflineMapsPage(
+                modifier = Modifier.padding(padding),
+                context = context,
+                userLat = state.userLat,
+                userLon = state.userLon
             )
         }
     }
@@ -1067,4 +1076,304 @@ private fun SettingsPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+    }
+
+@Composable
+private fun OfflineMapsPage(
+    modifier: Modifier = Modifier,
+    context: android.content.Context,
+    userLat: Double = 35.6892,
+    userLon: Double = 51.3890
+) {
+    val offlineManager = remember {
+        com.peaks.tracker.PeaksApplication.from(context).container.offlineMapManager
+    }
+    val downloadState by offlineManager.state.collectAsStateWithLifecycle()
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0) }
+    var downloadTotal by remember { mutableStateOf(0) }
+    var lastMessage by remember { mutableStateOf<String?>(null) }
+
+    val isInstalled = offlineManager.isIranMountainsCached()
+    val installedSizeMB = offlineManager.getCachedMapSizeMB()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Header
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        ) {
+            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Filled.Terrain, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(48.dp))
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "نقشه آفلاین کوه‌های ایران",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "دانلود و نصب نقشه‌های توپوگرافیک البرز، زاگرس و کوه‌های مرکزی با مسیرهای کوهنوردی (OSM hiking trails)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // Status card
+        if (isInstalled) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF2E7D32).copy(alpha = 0.1f))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF2E7D32), modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "نصب شده ✓",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2E7D32)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("حجم: ${installedSizeMB} MB", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "نقشه کوه‌های ایران با مسیرهای کوهنوردی درdevice شما موجود است. در حالت آفلاین قابل استفاده.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
+                                if (mapView != null) {
+                                    // Clear cache for "remove" functionality
+                                    val cacheDir = File(context.getExternalFilesDir(null), "osmdroid")
+                                    if (cacheDir.exists()) {
+                                        cacheDir.deleteRecursively()
+                                        lastMessage = "نقشه ایران حذف شد"
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Filled.Delete, null, tint = Color(0xFFE53935))
+                            Spacer(Modifier.width(4.dp))
+                            Text("حذف نقشه")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                // Clear cache for "update" functionality
+                                val cacheDir = File(context.getExternalFilesDir(null), "osmdroid")
+                                if (cacheDir.exists()) {
+                                    cacheDir.deleteRecursively()
+                                    lastMessage = "برای به‌روزرسانی، دوباره دانلود کنید"
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Filled.Download, null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("به‌روزرسانی")
+                        }
+                    }
+                }
+            }
+        } else {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.FileDownload, null, tint = Color(0xFF00897B), modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "نیاز به دانلود",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00897B)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("حجم تقریبی: ۱۵۰–۳۰۰ MB (بسته به پوشش)", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "نیاز به اتصال اینترنت و فضای ذخیره‌سازی داخلی. یک‌بار دانلود، برای همیشه آفلاین.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Download button
+        if (!isInstalled && !isDownloading) {
+            Button(
+                onClick = {
+                    isDownloading = true
+                    downloadProgress = 0
+                    downloadTotal = 0
+                    val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
+                    if (mapView != null) {
+                        offlineManager.downloadIranMountainsMap(
+                            mapView,
+                            onProgress = { progress, total ->
+                                downloadProgress = progress
+                                downloadTotal = total
+                            },
+                            onComplete = { success: Boolean, msg: String ->
+                                isDownloading = false
+                                lastMessage = msg
+                            }
+                        )
+                    } else {
+                        isDownloading = false
+                        lastMessage = "خطا: MapView در دسترس نیست"
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00897B))
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.FileDownload, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("دانلود و نصب نقشه کوه‌های ایران", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Progress indicator
+        if (isDownloading) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("در حال دانلود...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        progress = if (downloadTotal > 0) downloadProgress.toFloat() / downloadTotal else 0f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (downloadTotal > 0)
+                            "${(downloadProgress / 1024 / 1024).toInt()} MB / ${(downloadTotal / 1024 / 1024).toInt()} MB"
+                        else
+                            "${(downloadProgress / 1024 / 1024).toInt()} MB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Offline area download (existing CacheManager-based)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    "ذخیره منطقه فعلی (CacheManager)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "نقشه منطقه فعلی موقعیت شما را برای استفاده آفلاین ذخیره می‌کند. " +
+                    "منطقه ۱۲ کیلومتری، زوم ۱۰–۱۴. نیاز به اینترنت دارد.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
+                Button(
+                    onClick = {
+                        if (mapView != null) {
+                            offlineManager.downloadArea(mapView, userLat, userLon)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = mapView != null
+                ) {
+                    Text("ذخیره منطقه فعلی")
+                }
+            }
+        }
+
+        // Status messages from downloadState
+        when (val ds = downloadState) {
+            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Starting -> {
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF00897B).copy(alpha = 0.1f))) {
+                    Text("در حال آماده‌سازی دانلود...", modifier = Modifier.padding(16.dp), color = Color(0xFF00897B), fontWeight = FontWeight.Bold)
+                }
+            }
+            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Progress -> {
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF00897B).copy(alpha = 0.1f))) {
+                    Column(Modifier.padding(16.dp)) {
+                        LinearProgressIndicator(
+                            progress = if (ds.total > 0) ds.downloaded.toFloat() / ds.total else 0f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text("در حال دانلود... (${ds.downloaded} تایل)", color = Color(0xFF00897B))
+                    }
+                }
+            }
+            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Done -> {
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF2E7D32).copy(alpha = 0.1f))) {
+                    Text(ds.message.ifBlank { "دانلود کامل شد ✓" }, modifier = Modifier.padding(16.dp), color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                }
+            }
+            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Failed -> {
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFE53935).copy(alpha = 0.1f))) {
+                    Text("خطا: ${ds.reason}", modifier = Modifier.padding(16.dp), color = Color(0xFFE53935), fontWeight = FontWeight.Bold)
+                }
+            }
+            else -> {}
+        }
+
+        lastMessage?.let { msg ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(msg, modifier = Modifier.padding(16.dp), fontWeight = FontWeight.Medium)
+            }
+        }
+
+        // Info section
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("مشخصات نقشه ایران", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                InfoRow("منبع", "OpenStreetMap + OpenTopoMap + Overpass (مسیرهای کوهنوردی)")
+                InfoRow("پوشش", "سلسلة البرز، زاگرس، کوه‌های مرکزی و شمال ایران")
+                InfoRow("زمینه‌ها", "توپوگرافیک، ماهواره‌ای، و استاندارد OSM")
+                InfoRow("مسیرها", "هیکینگ (hiking)، پست‌تکر (footway)، تِرک (track) و مسیرهای registar")
+                InfoRow("فرمت", "MBTiles (SQLite-based، فشرده و سریع)")
+                InfoRow("به‌روزرسانی", "نسخه‌های جدید در GitHub Releases منتشر می‌شوند")
+                InfoRow("حجم تقریبی", "۱۵۰–۳۰۰ مگابایت بسته به پوشش")
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "نکته: برای بهترین عملکرد، ذخیره‌سازی داخلی_DEVICE باید فضای کافی داشته باشد. " +
+            "نقشه پس از نصب در تنظیمات برنامه قابل مدیریت/حذف است.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
 }
+
