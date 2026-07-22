@@ -9,3 +9,8 @@ build/
 .cxx
 local.properties
 *.apk
+# Release signing material (use env vars or local keystore/)
+keystore/*.jks
+keystore/*.keystore
+*.jks
+*.keystore

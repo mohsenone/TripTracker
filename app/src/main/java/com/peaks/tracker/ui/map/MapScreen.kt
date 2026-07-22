@@ -48,6 +48,7 @@ import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.model.SearchResult
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.model.Trail
+import com.peaks.tracker.data.map.MapStyleHelper
 import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.ui.theme.ThemeMode
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -59,6 +60,8 @@ import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.text.DecimalFormat
 import java.util.concurrent.ConcurrentHashMap
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.peaks.tracker.BuildConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,7 +82,19 @@ fun MapScreen(
     val offlineManager = remember {
         com.peaks.tracker.PeaksApplication.from(context).container.offlineMapManager
     }
+    val prefs = remember {
+        com.peaks.tracker.PeaksApplication.from(context).container.prefs
+    }
     val downloadState by offlineManager.state.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    // Re-read prefs when theme changes / after returning from tools (recomposition).
+    val terrain3d = prefs.terrain3dEnabled
+    val preferMbtiles = prefs.preferOfflineMbtiles
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -109,7 +124,11 @@ fun MapScreen(
                     Column {
                         Text("قله‌یاب", fontWeight = FontWeight.Bold)
                         Text(
-                            if (uiState.isOnline) "PeaksTracker 2.1" else "آفلاین",
+                            if (uiState.isOnline) {
+                                "PeaksTracker ${BuildConfig.VERSION_NAME}"
+                            } else {
+                                "آفلاین · v${BuildConfig.VERSION_NAME}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
                         )
@@ -151,9 +170,16 @@ fun MapScreen(
             OsmMapView(
                 uiState = uiState,
                 followUser = followUser,
+                darkTheme = darkTheme,
+                preferOfflineMbtiles = preferMbtiles,
+                terrain3dEnabled = terrain3d,
+                offlineManager = offlineManager,
                 onPeakClicked = { peak -> viewModel.selectPeak(peak) },
                 onMapTap = { lat, lon -> viewModel.onMapTap(lat, lon) },
-                onMapViewReady = { mv -> mapViewRef.value = mv }
+                onMapViewReady = { mv ->
+                    mapViewRef.value = mv
+                    com.peaks.tracker.PeaksApplication.from(context).container.setMapView(mv)
+                }
             )
 
             if (showSearch) {
@@ -376,6 +402,10 @@ fun MapScreen(
 private fun OsmMapView(
     uiState: MapUiState,
     followUser: Boolean,
+    darkTheme: Boolean,
+    preferOfflineMbtiles: Boolean,
+    terrain3dEnabled: Boolean,
+    offlineManager: com.peaks.tracker.data.map.OfflineMapManager,
     onPeakClicked: (Peak) -> Unit,
     onMapTap: (Double, Double) -> Unit,
     onMapViewReady: (MapView) -> Unit,
@@ -398,6 +428,20 @@ private fun OsmMapView(
             lifecycleOwner.lifecycle.removeObserver(observer)
             mapView?.onDetach()
         }
+    }
+
+    // Theme / offline / 3D changes must update the live MapView without restart.
+    LaunchedEffect(darkTheme, preferOfflineMbtiles, terrain3dEnabled, offlineManager.isMbtilesInstalled()) {
+        val mv = mapView ?: return@LaunchedEffect
+        val mb = offlineManager.mbtilesFileForTheme(darkTheme)
+        MapStyleHelper.applyMapStyle(
+            context = context,
+            mapView = mv,
+            darkTheme = darkTheme,
+            preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
+            mbtilesFile = mb
+        )
+        MapStyleHelper.applyTerrain3d(mv, terrain3dEnabled)
     }
 
     // Only re-bind heavy overlays when structural map data changes (not every GPS tick).
@@ -451,11 +495,33 @@ private fun OsmMapView(
                 }
                 overlays.add(tapOverlay)
 
+                // Initial theme-aware tiles + optional 3D rotation.
+                val mb = offlineManager.mbtilesFileForTheme(darkTheme)
+                MapStyleHelper.applyMapStyle(
+                    context = ctx,
+                    mapView = this,
+                    darkTheme = darkTheme,
+                    preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
+                    mbtilesFile = mb
+                )
+                MapStyleHelper.applyTerrain3d(this, terrain3dEnabled)
+
                 mapView = this
                 onMapViewReady(this)
             }
         },
         update = { mv ->
+            // Live theme / offline / 3D sync on every composition path that reaches update.
+            val mb = offlineManager.mbtilesFileForTheme(darkTheme)
+            MapStyleHelper.applyMapStyle(
+                context = context,
+                mapView = mv,
+                darkTheme = darkTheme,
+                preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
+                mbtilesFile = mb
+            )
+            MapStyleHelper.applyTerrain3d(mv, terrain3dEnabled)
+
             mv.overlays.filterIsInstance<MyLocationNewOverlay>().firstOrNull()?.apply {
                 if (followUser) enableFollowLocation() else disableFollowLocation()
             }

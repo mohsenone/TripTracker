@@ -90,7 +90,7 @@ fun YektanetBanner(
                         mediaPlaybackRequiresUserGesture = true
                         cacheMode = WebSettings.LOAD_DEFAULT
                         // Ads often mix https script with http assets on older networks
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             safeBrowsingEnabled = true
                         }

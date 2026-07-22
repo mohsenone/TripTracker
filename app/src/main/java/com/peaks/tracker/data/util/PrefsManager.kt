@@ -29,6 +29,16 @@ class PrefsManager(context: Context) {
         get() = prefs.getFloat(KEY_WALK_SPEED, 4.0f)
         set(value) = prefs.edit().putFloat(KEY_WALK_SPEED, value.coerceIn(1f, 12f)).apply()
 
+    /** Two-finger map rotation (osmdroid 3D terrain mode). */
+    var terrain3dEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TERRAIN_3D, false)
+        set(value) = prefs.edit().putBoolean(KEY_TERRAIN_3D, value).apply()
+
+    /** Prefer installed MBTiles over online tile sources when available. */
+    var preferOfflineMbtiles: Boolean
+        get() = prefs.getBoolean(KEY_PREFER_MBTILES, true)
+        set(value) = prefs.edit().putBoolean(KEY_PREFER_MBTILES, value).apply()
+
     fun getSearchHistory(): List<String> {
         val raw = prefs.getString(KEY_SEARCH_HISTORY, "") ?: ""
         if (raw.isBlank()) return emptyList()
@@ -97,6 +107,8 @@ class PrefsManager(context: Context) {
         private const val KEY_SOS_PHONE = "sos_phone"
         private const val KEY_SOS_MSG = "sos_msg"
         private const val KEY_WALK_SPEED = "walk_speed"
+        private const val KEY_TERRAIN_3D = "terrain_3d"
+        private const val KEY_PREFER_MBTILES = "prefer_offline_mbtiles"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_CHECKLIST = "trip_checklist"
         private const val SEP = "|||"

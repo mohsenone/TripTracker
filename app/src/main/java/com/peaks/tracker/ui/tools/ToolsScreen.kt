@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.peaks.tracker.BuildConfig
 import com.peaks.tracker.data.sensors.FlashMode
 import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.data.util.PrefsManager
@@ -1071,12 +1072,17 @@ private fun SettingsPage(
         HorizontalDivider()
         Text("درباره", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(
-            "PeaksTracker 2.1 — ابزار بومی کوهنوردی با نقشه OSM، ارتفاع‌سنجی، ترکینگ، SOS و ابزارهای ایمنی فضای باز.",
+            "PeaksTracker ${BuildConfig.VERSION_NAME} — ابزار بومی کوهنوردی با نقشه OSM، ارتفاع‌سنجی، ترکینگ، SOS و ابزارهای ایمنی فضای باز.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Text(
+            "نسخه کد: ${BuildConfig.VERSION_CODE}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
-    }
+}
 
 @Composable
 private fun OfflineMapsPage(
@@ -1088,14 +1094,23 @@ private fun OfflineMapsPage(
     val offlineManager = remember {
         com.peaks.tracker.PeaksApplication.from(context).container.offlineMapManager
     }
+    val prefs = remember {
+        com.peaks.tracker.PeaksApplication.from(context).container.prefs
+    }
     val downloadState by offlineManager.state.collectAsStateWithLifecycle()
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0) }
     var downloadTotal by remember { mutableStateOf(0) }
     var lastMessage by remember { mutableStateOf<String?>(null) }
+    var installTick by remember { mutableStateOf(0) }
+    var terrain3d by remember { mutableStateOf(prefs.terrain3dEnabled) }
+    var preferMbtiles by remember { mutableStateOf(prefs.preferOfflineMbtiles) }
 
-    val isInstalled = offlineManager.isIranMountainsCached()
+    // Force recompute after install/remove.
+    val isMbtilesInstalled = remember(installTick, downloadState) { offlineManager.isMbtilesInstalled() }
+    val isInstalled = isMbtilesInstalled || offlineManager.isIranMountainsCached()
     val installedSizeMB = offlineManager.getCachedMapSizeMB()
+    val mbtilesSizeMB = offlineManager.getMbtilesSizeMB()
 
     Column(
         modifier = modifier
@@ -1120,10 +1135,78 @@ private fun OfflineMapsPage(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "دانلود و نصب نقشه‌های توپوگرافیک البرز، زاگرس و کوه‌های مرکزی با مسیرهای کوهنوردی (OSM hiking trails)",
+                    "نصب MBTiles داخلی برای استفاده در حالت هواپیما + زمین سه‌بعدی (چرخش نقشه) و همگام‌سازی تم",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        // 3D terrain toggle
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "زمین سه‌بعدی (چرخش نقشه)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "فعال‌سازی ژست چرخش دو انگشتی روی نقشه (osmdroid). برای شیب واقعی به MapLibre نیاز است.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = terrain3d,
+                    onCheckedChange = {
+                        terrain3d = it
+                        prefs.terrain3dEnabled = it
+                        val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
+                        if (mapView != null) {
+                            com.peaks.tracker.data.map.MapStyleHelper.applyTerrain3d(mapView, it)
+                        }
+                        lastMessage = if (it) "زمین سه‌بعدی فعال شد — روی نقشه بچرخانید" else "زمین سه‌بعدی غیرفعال شد"
+                    }
+                )
+            }
+        }
+
+        // Prefer offline MBTiles toggle
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "اولویت نقشه آفلاین MBTiles",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "پس از نصب، نقشه از فایل MBTiles خوانده می‌شود (حتی در حالت هواپیما). تم روشن/تاریک فایل مربوطه را جابه‌جا می‌کند.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferMbtiles,
+                    onCheckedChange = {
+                        preferMbtiles = it
+                        prefs.preferOfflineMbtiles = it
+                        lastMessage = if (it) "MBTiles اولویت دارد" else "نقشه آنلاین/کش اولویت دارد"
+                    }
                 )
             }
         }
@@ -1142,16 +1225,19 @@ private fun OfflineMapsPage(
                         Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF2E7D32), modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "نصب شده ✓",
+                            if (isMbtilesInstalled) "MBTiles نصب شده ✓" else "کش آفلاین موجود ✓",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF2E7D32)
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("حجم: ${installedSizeMB} MB", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "نقشه کوه‌های ایران با مسیرهای کوهنوردی درdevice شما موجود است. در حالت آفلاین قابل استفاده.",
+                        "حجم MBTiles: ${mbtilesSizeMB} MB · مجموع: ${installedSizeMB} MB",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        "نقشه کوه‌های ایران روی دستگاه شماست و در حالت هواپیما قابل استفاده است.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1162,15 +1248,11 @@ private fun OfflineMapsPage(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
-                                if (mapView != null) {
-                                    // Clear cache for "remove" functionality
-                                    val cacheDir = File(context.getExternalFilesDir(null), "osmdroid")
-                                    if (cacheDir.exists()) {
-                                        cacheDir.deleteRecursively()
-                                        lastMessage = "نقشه ایران حذف شد"
-                                    }
-                                }
+                                offlineManager.removeMbtiles()
+                                val cacheDir = File(context.getExternalFilesDir(null), "osmdroid")
+                                if (cacheDir.exists()) cacheDir.deleteRecursively()
+                                installTick++
+                                lastMessage = "نقشه آفلاین حذف شد"
                             }
                         ) {
                             Icon(Icons.Filled.Delete, null, tint = Color(0xFFE53935))
@@ -1179,17 +1261,23 @@ private fun OfflineMapsPage(
                         }
                         OutlinedButton(
                             onClick = {
-                                // Clear cache for "update" functionality
-                                val cacheDir = File(context.getExternalFilesDir(null), "osmdroid")
-                                if (cacheDir.exists()) {
-                                    cacheDir.deleteRecursively()
-                                    lastMessage = "برای به‌روزرسانی، دوباره دانلود کنید"
-                                }
+                                isDownloading = true
+                                offlineManager.installBundledMbtiles(
+                                    onProgress = { p, t ->
+                                        downloadProgress = p
+                                        downloadTotal = t
+                                    },
+                                    onComplete = { _, msg ->
+                                        isDownloading = false
+                                        installTick++
+                                        lastMessage = msg
+                                    }
+                                )
                             }
                         ) {
                             Icon(Icons.Filled.Download, null)
                             Spacer(Modifier.width(4.dp))
-                            Text("به‌روزرسانی")
+                            Text("نصب مجدد")
                         }
                     }
                 }
@@ -1204,16 +1292,15 @@ private fun OfflineMapsPage(
                         Icon(Icons.Filled.FileDownload, null, tint = Color(0xFF00897B), modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "نیاز به دانلود",
+                            "نیاز به نصب",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF00897B)
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("حجم تقریبی: ۱۵۰–۳۰۰ MB (بسته به پوشش)", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "نیاز به اتصال اینترنت و فضای ذخیره‌سازی داخلی. یک‌بار دانلود، برای همیشه آفلاین.",
+                        "نقشه داخلی (assets) بدون اینترنت نصب می‌شود. بسته‌های کامل‌تر از GitHub Releases قابل دریافت‌اند.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1221,30 +1308,29 @@ private fun OfflineMapsPage(
             }
         }
 
-        // Download button
-        if (!isInstalled && !isDownloading) {
+        // Install Offline Map — works in airplane mode from bundled assets
+        if (!isMbtilesInstalled && !isDownloading) {
             Button(
                 onClick = {
                     isDownloading = true
                     downloadProgress = 0
                     downloadTotal = 0
-                    val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
-                    if (mapView != null) {
-                        offlineManager.downloadIranMountainsMap(
-                            mapView,
-                            onProgress = { progress, total ->
-                                downloadProgress = progress
-                                downloadTotal = total
-                            },
-                            onComplete = { success: Boolean, msg: String ->
-                                isDownloading = false
-                                lastMessage = msg
+                    // No MapView required — copies assets → filesDir (airplane-mode safe).
+                    offlineManager.installBundledMbtiles(
+                        onProgress = { progress, total ->
+                            downloadProgress = progress
+                            downloadTotal = total
+                        },
+                        onComplete = { success: Boolean, msg: String ->
+                            isDownloading = false
+                            installTick++
+                            lastMessage = msg
+                            if (success) {
+                                prefs.preferOfflineMbtiles = true
+                                preferMbtiles = true
                             }
-                        )
-                    } else {
-                        isDownloading = false
-                        lastMessage = "خطا: MapView در دسترس نیست"
-                    }
+                        }
+                    )
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00897B))
@@ -1255,7 +1341,7 @@ private fun OfflineMapsPage(
                 ) {
                     Icon(Icons.Filled.FileDownload, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("دانلود و نصب نقشه کوه‌های ایران", fontWeight = FontWeight.Bold)
+                    Text("نصب نقشه آفلاین (MBTiles)", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1264,7 +1350,7 @@ private fun OfflineMapsPage(
         if (isDownloading) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("در حال دانلود...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("در حال نصب...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
                     LinearProgressIndicator(
                         progress = if (downloadTotal > 0) downloadProgress.toFloat() / downloadTotal else 0f,
@@ -1272,10 +1358,7 @@ private fun OfflineMapsPage(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        if (downloadTotal > 0)
-                            "${(downloadProgress / 1024 / 1024).toInt()} MB / ${(downloadTotal / 1024 / 1024).toInt()} MB"
-                        else
-                            "${(downloadProgress / 1024 / 1024).toInt()} MB",
+                        if (downloadTotal > 0) "$downloadProgress / $downloadTotal" else "…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1294,7 +1377,7 @@ private fun OfflineMapsPage(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "نقشه منطقه فعلی موقعیت شما را برای استفاده آفلاین ذخیره می‌کند. " +
-                    "منطقه ۱۲ کیلومتری، زوم ۱۰–۱۴. نیاز به اینترنت دارد.",
+                        "منطقه ۱۲ کیلومتری، زوم ۱۰–۱۴. نیاز به اینترنت دارد.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1318,7 +1401,7 @@ private fun OfflineMapsPage(
         when (val ds = downloadState) {
             is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Starting -> {
                 Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF00897B).copy(alpha = 0.1f))) {
-                    Text("در حال آماده‌سازی دانلود...", modifier = Modifier.padding(16.dp), color = Color(0xFF00897B), fontWeight = FontWeight.Bold)
+                    Text("در حال آماده‌سازی...", modifier = Modifier.padding(16.dp), color = Color(0xFF00897B), fontWeight = FontWeight.Bold)
                 }
             }
             is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Progress -> {
@@ -1329,13 +1412,13 @@ private fun OfflineMapsPage(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(4.dp))
-                        Text("در حال دانلود... (${ds.downloaded} تایل)", color = Color(0xFF00897B))
+                        Text("در حال پردازش... (${ds.downloaded})", color = Color(0xFF00897B))
                     }
                 }
             }
             is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Done -> {
                 Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF2E7D32).copy(alpha = 0.1f))) {
-                    Text(ds.message.ifBlank { "دانلود کامل شد ✓" }, modifier = Modifier.padding(16.dp), color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                    Text(ds.message.ifBlank { "نصب کامل شد ✓" }, modifier = Modifier.padding(16.dp), color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
                 }
             }
             is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Failed -> {
@@ -1356,20 +1439,19 @@ private fun OfflineMapsPage(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("مشخصات نقشه ایران", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                InfoRow("منبع", "OpenStreetMap + OpenTopoMap + Overpass (مسیرهای کوهنوردی)")
+                InfoRow("منبع", "OpenStreetMap + OpenTopoMap + MBTiles")
                 InfoRow("پوشش", "سلسلة البرز، زاگرس، کوه‌های مرکزی و شمال ایران")
-                InfoRow("زمینه‌ها", "توپوگرافیک، ماهواره‌ای، و استاندارد OSM")
-                InfoRow("مسیرها", "هیکینگ (hiking)، پست‌تکر (footway)، تِرک (track) و مسیرهای registar")
-                InfoRow("فرمت", "MBTiles (SQLite-based، فشرده و سریع)")
-                InfoRow("به‌روزرسانی", "نسخه‌های جدید در GitHub Releases منتشر می‌شوند")
-                InfoRow("حجم تقریبی", "۱۵۰–۳۰۰ مگابایت بسته به پوشش")
+                InfoRow("تم", "روشن (iran-mountains) / تاریک (iran-mountains-dark)")
+                InfoRow("فرمت", "MBTiles (SQLite، فشرده و سریع)")
+                InfoRow("حالت هواپیما", "پس از نصب MBTiles کاملاً آفلاین")
+                InfoRow("۳D", "چرخش دو انگشتی (osmdroid RotationGesture)")
+                InfoRow("به‌روزرسانی", "بسته‌های کامل: GitHub Releases v2.3-assets")
             }
         }
 
         Spacer(Modifier.height(16.dp))
         Text(
-            "نکته: برای بهترین عملکرد، ذخیره‌سازی داخلی_DEVICE باید فضای کافی داشته باشد. " +
-            "نقشه پس از نصب در تنظیمات برنامه قابل مدیریت/حذف است.",
+            "نکته: بسته دموی داخلی برای تست آفلاین است. برای پوشش کامل زوم بالا، بسته کامل را از GitHub Release v2.3-assets نصب کنید.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

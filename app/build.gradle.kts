@@ -11,8 +11,8 @@ android {
         applicationId = "com.peaks.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.2.0"
+        versionCode = 5
+        versionName = "2.3"
     }
 
     buildFeatures {
@@ -24,6 +24,30 @@ android {
         kotlinCompilerExtensionVersion = "1.5.12"
     }
 
+    signingConfigs {
+        create("release") {
+            // Prefer project keystore; fall back to Android debug keystore so assembleRelease always signs.
+            // Override via env: PEAKS_STORE_FILE, PEAKS_STORE_PASSWORD, PEAKS_KEY_ALIAS, PEAKS_KEY_PASSWORD
+            val projectStore = rootProject.file("keystore/peaks-release.jks")
+            val envStore = System.getenv("PEAKS_STORE_FILE")
+            val debugStore = file("${System.getProperty("user.home")}/.android/debug.keystore")
+            val resolved = when {
+                envStore != null && file(envStore).exists() -> file(envStore)
+                projectStore.exists() -> projectStore
+                debugStore.exists() -> debugStore
+                else -> projectStore
+            }
+            storeFile = resolved
+            val usingDebug = resolved.absolutePath.endsWith("debug.keystore")
+            storePassword = System.getenv("PEAKS_STORE_PASSWORD")
+                ?: if (usingDebug) "android" else "peaks-tracker-release"
+            keyAlias = System.getenv("PEAKS_KEY_ALIAS")
+                ?: if (usingDebug) "androiddebugkey" else "peaks"
+            keyPassword = System.getenv("PEAKS_KEY_PASSWORD")
+                ?: if (usingDebug) "android" else "peaks-tracker-release"
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -33,6 +57,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
