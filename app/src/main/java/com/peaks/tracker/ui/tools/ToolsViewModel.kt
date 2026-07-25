@@ -11,12 +11,14 @@ import androidx.core.content.getSystemService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.peaks.tracker.PeaksApplication
+import com.peaks.tracker.data.api.ApiClients
 import com.peaks.tracker.data.sensors.CompassReading
 import com.peaks.tracker.data.sensors.FlashMode
 import com.peaks.tracker.data.sensors.FlashlightController
+import com.peaks.tracker.data.sensors.OutdoorSensors
 import com.peaks.tracker.data.util.GeoUtils
-import com.peaks.tracker.data.util.PrefsManager
 import com.peaks.tracker.data.util.SunCalculator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +27,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class SpeedUnit { KMH, MPH, KNOTS }
 
 data class ToolsUiState(
     val compass: CompassReading = CompassReading(0f, 0, false),
@@ -33,6 +38,9 @@ data class ToolsUiState(
     val userAltitude: Double? = null,
     val gpsHasFix: Boolean = false,
     val gpsAccuracy: Float = 0f,
+    /** Active fix provider: gps / network / fused / passive. */
+    val locationProvider: String = "none",
+    val locationDegraded: Boolean = false,
     val flashMode: FlashMode = FlashMode.OFF,
     val hasFlash: Boolean = false,
     val hasCompass: Boolean = false,
@@ -69,7 +77,41 @@ data class ToolsUiState(
     val paceResult: String = "",
     // DMS display
     val dmsLat: String = "",
-    val dmsLon: String = ""
+    val dmsLon: String = "",
+    // ── Phase 1 outdoor tools ──
+    val speedKmh: Double = 0.0,
+    val speedMph: Double = 0.0,
+    val speedKnots: Double = 0.0,
+    val maxSpeedKmh: Double = 0.0,
+    val tripDistanceM: Double = 0.0,
+    val tripDurationMs: Long = 0L,
+    val speedUnit: SpeedUnit = SpeedUnit.KMH,
+    val hasLevelSensor: Boolean = false,
+    val levelPitch: Float = 0f,
+    val levelRoll: Float = 0f,
+    val levelTilt: Float = 0f,
+    val pinAddress: String = "",
+    val pinAddressLoading: Boolean = false,
+    val hasPressureSensor: Boolean = false,
+    val pressureHpa: Float = 0f,
+    val pressureAtm: Float = 0f,
+    val pressureAltitudeM: Float = 0f,
+    val wifiRssiDbm: Int? = null,
+    val wifiLinkMbps: Int? = null,
+    val wifiSsid: String? = null,
+    val cellDbm: Int? = null,
+    val cellLevel: Int? = null,
+    val cellNetworkType: String? = null,
+    val hasMagnetSensor: Boolean = false,
+    val magnetuT: Float = 0f,
+    val magnetBaselineuT: Float = 0f,
+    val hasStepSensor: Boolean = false,
+    val stepsSinceBoot: Long = 0L,
+    val sessionSteps: Long = 0L,
+    val sessionDistanceKm: Double = 0.0,
+    val sessionCalories: Double = 0.0,
+    /** Strobe half-period ms (phase 2 flashlight control). */
+    val strobeHalfMs: Long = 50L
 )
 
 class ToolsViewModel(application: Application) : AndroidViewModel(application) {
@@ -78,17 +120,27 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
     private val locationService = container.locationService
     private val prefs = container.prefs
     private val flashlight = FlashlightController(application, viewModelScope)
+    private val outdoorSensors = OutdoorSensors(application)
 
     private val _uiState = MutableStateFlow(ToolsUiState())
     val uiState: StateFlow<ToolsUiState> = _uiState.asStateFlow()
 
     private var sosVibrateJob: Job? = null
+    private var tripStartMs: Long = System.currentTimeMillis()
+    private var lastTripLat: Double? = null
+    private var lastTripLon: Double? = null
+    private var stepBase: Long? = null
+    private var magnetBaselineSet = false
 
     init {
         _uiState.update {
             it.copy(
                 hasCompass = compassSensor.hasCompass,
                 hasFlash = flashlight.hasFlash,
+                hasLevelSensor = outdoorSensors.hasAccelerometer,
+                hasPressureSensor = outdoorSensors.hasPressure,
+                hasMagnetSensor = outdoorSensors.hasMagnetometer,
+                hasStepSensor = outdoorSensors.hasStepCounter,
                 emergencyPhone = prefs.emergencyPhone,
                 emergencyMessage = prefs.emergencyMessage,
                 walkingSpeedKmh = prefs.walkingSpeedKmh,
@@ -97,8 +149,11 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
         }
         startCompass()
         startGps()
+        startOutdoorSensors()
+        startSignalPolling()
         refreshSunTimes()
         recomputePace()
+        refreshPinAddress()
     }
 
     private fun startCompass() {
@@ -111,20 +166,194 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startGps() {
         viewModelScope.launch {
-            locationService.getLocationUpdates(4000).collect { status ->
-                _uiState.update {
-                    it.copy(
+            // Shared multi-provider stream; LocationService retries after permission grant.
+            locationService.getLocationUpdates(1000).collect { status ->
+                val speedMps = status.speedMps.coerceAtLeast(0f)
+                val kmh = speedMps * 3.6
+                val mph = kmh * 0.621371
+                val knots = kmh * 0.539957
+
+                var tripAdd = 0.0
+                if (status.hasFix && speedMps > 0.4f) {
+                    val prevLat = lastTripLat
+                    val prevLon = lastTripLon
+                    if (prevLat != null && prevLon != null) {
+                        val d = GeoUtils.haversineMeters(prevLat, prevLon, status.lat, status.lon)
+                        // Ignore GPS jumps > 80 m between 1s samples
+                        if (d in 0.5..80.0) tripAdd = d
+                    }
+                    lastTripLat = status.lat
+                    lastTripLon = status.lon
+                }
+
+                _uiState.update { s ->
+                    val newTrip = s.tripDistanceM + tripAdd
+                    val newMax = maxOf(s.maxSpeedKmh, kmh)
+                    // Prefer provider altitude when present (incl. ≤0 MSL); else barometer / previous.
+                    val alt = when {
+                        status.hasFix && status.hasAltitude -> status.altitude
+                        s.pressureAltitudeM != 0f && s.hasPressureSensor ->
+                            s.pressureAltitudeM.toDouble()
+                        else -> s.userAltitude
+                    }
+                    s.copy(
                         userLat = status.lat,
                         userLon = status.lon,
-                        userAltitude = if (status.altitude > 0) status.altitude else it.userAltitude,
+                        userAltitude = alt,
                         gpsHasFix = status.hasFix,
                         gpsAccuracy = status.accuracy,
+                        locationProvider = if (status.hasFix) status.provider else s.locationProvider,
+                        locationDegraded = if (status.hasFix) status.isDegraded else true,
                         dmsLat = GeoUtils.toDms(status.lat, isLat = true),
-                        dmsLon = GeoUtils.toDms(status.lon, isLat = false)
+                        dmsLon = GeoUtils.toDms(status.lon, isLat = false),
+                        speedKmh = kmh,
+                        speedMph = mph,
+                        speedKnots = knots,
+                        maxSpeedKmh = newMax,
+                        tripDistanceM = newTrip,
+                        tripDurationMs = System.currentTimeMillis() - tripStartMs
                     )
                 }
                 refreshSunTimes()
             }
+        }
+    }
+
+    private fun startOutdoorSensors() {
+        viewModelScope.launch {
+            outdoorSensors.levelReadings().collect { r ->
+                _uiState.update {
+                    it.copy(
+                        hasLevelSensor = r.available,
+                        levelPitch = r.pitchDeg,
+                        levelRoll = r.rollDeg,
+                        levelTilt = r.tiltDeg
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            outdoorSensors.pressureReadings().collect { r ->
+                _uiState.update {
+                    it.copy(
+                        hasPressureSensor = r.available,
+                        pressureHpa = r.hPa,
+                        pressureAtm = r.atm,
+                        pressureAltitudeM = r.altitudeM
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            outdoorSensors.magnetReadings().collect { r ->
+                if (r.available && !magnetBaselineSet) {
+                    magnetBaselineSet = true
+                    _uiState.update {
+                        it.copy(
+                            hasMagnetSensor = true,
+                            magnetuT = r.microTesla,
+                            magnetBaselineuT = r.microTesla
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            hasMagnetSensor = r.available,
+                            magnetuT = r.microTesla
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            outdoorSensors.stepReadings().collect { r ->
+                if (!r.available) {
+                    _uiState.update { it.copy(hasStepSensor = false) }
+                    return@collect
+                }
+                if (stepBase == null) stepBase = r.totalSinceBoot
+                val session = (r.totalSinceBoot - (stepBase ?: r.totalSinceBoot)).coerceAtLeast(0L)
+                val distKm = session * 0.75 / 1000.0
+                val kcal = session * 0.04
+                _uiState.update {
+                    it.copy(
+                        hasStepSensor = true,
+                        stepsSinceBoot = r.totalSinceBoot,
+                        sessionSteps = session,
+                        sessionDistanceKm = distKm,
+                        sessionCalories = kcal
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startSignalPolling() {
+        viewModelScope.launch {
+            while (isActive) {
+                val sig = outdoorSensors.pollSignal()
+                _uiState.update {
+                    it.copy(
+                        wifiRssiDbm = sig.wifiRssiDbm,
+                        wifiLinkMbps = sig.wifiLinkSpeedMbps,
+                        wifiSsid = sig.wifiSsid,
+                        cellDbm = sig.cellDbm,
+                        cellLevel = sig.cellLevel,
+                        cellNetworkType = sig.networkType
+                    )
+                }
+                delay(2500)
+            }
+        }
+    }
+
+    fun resetTrip() {
+        tripStartMs = System.currentTimeMillis()
+        lastTripLat = null
+        lastTripLon = null
+        _uiState.update {
+            it.copy(
+                tripDistanceM = 0.0,
+                tripDurationMs = 0L,
+                maxSpeedKmh = 0.0
+            )
+        }
+    }
+
+    fun setSpeedUnit(unit: SpeedUnit) {
+        _uiState.update { it.copy(speedUnit = unit) }
+    }
+
+    fun calibrateMetalDetector() {
+        val current = _uiState.value.magnetuT
+        magnetBaselineSet = true
+        _uiState.update { it.copy(magnetBaselineuT = current) }
+    }
+
+    fun resetStepSession() {
+        stepBase = _uiState.value.stepsSinceBoot
+        _uiState.update {
+            it.copy(sessionSteps = 0L, sessionDistanceKm = 0.0, sessionCalories = 0.0)
+        }
+    }
+
+    fun refreshPinAddress() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(pinAddressLoading = true) }
+            val s = _uiState.value
+            val address = withContext(Dispatchers.IO) {
+                try {
+                    val map = ApiClients.mapIrApi.reverse(s.userLat, s.userLon)
+                    (map["address"] as? String)
+                        ?: (map["address_compact"] as? String)
+                        ?: map.entries.firstOrNull { it.key.contains("address", ignoreCase = true) }
+                            ?.value?.toString()
+                        ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+            }
+            _uiState.update { it.copy(pinAddress = address, pinAddressLoading = false) }
         }
     }
 
@@ -139,13 +368,19 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 flashMode = mode,
-                sosActive = if (mode != FlashMode.SOS) false else it.sosActive
+                sosActive = if (mode != FlashMode.SOS) false else it.sosActive,
+                strobeHalfMs = flashlight.strobeHalfMs
             )
         }
         if (mode != FlashMode.SOS) {
             sosVibrateJob?.cancel()
             sosVibrateJob = null
         }
+    }
+
+    fun setStrobeHalfMs(ms: Long) {
+        flashlight.setStrobeHalfMs(ms)
+        _uiState.update { it.copy(strobeHalfMs = flashlight.strobeHalfMs) }
     }
 
     fun setEmergencyPhone(phone: String) {
@@ -315,7 +550,7 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
         val speed = km / (totalMin / 60.0)
         _uiState.update {
             it.copy(
-                paceResult = "${GeoUtils.formatPace(minPerKm)}  ·  ${String.format("%.1f", speed)} کم/س"
+                paceResult = "${GeoUtils.formatPace(minPerKm)}  ·  ${String.format("%.1f", speed)} km/h"
             )
         }
     }

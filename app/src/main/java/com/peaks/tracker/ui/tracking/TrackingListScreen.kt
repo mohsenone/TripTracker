@@ -1,10 +1,14 @@
 package com.peaks.tracker.ui.tracking
+import com.peaks.tracker.ui.i18n.AppStrings
+import com.peaks.tracker.R
+import androidx.compose.ui.res.stringResource
 
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,9 +26,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.data.util.GpxExporter
+import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
@@ -34,39 +40,57 @@ import java.util.*
 @Composable
 fun TrackingListScreen(
     onBack: () -> Unit,
+    /** Tap a track → apply path on map and start live navigation. */
+    onApplyTrack: (Track) -> Unit = {},
     viewModel: TrackingViewModel = viewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val communityRepo = remember {
+        PeaksApplication.from(context).container.communityRepository
+    }
 
-    // Launcher for picking a GPX file
+    var importMessage by remember { mutableStateOf<String?>(null) }
+    var publishTrack by remember { mutableStateOf<Track?>(null) }
+    var publishBusy by remember { mutableStateOf(false) }
+
+    // Accept any file type — many providers don't report application/gpx+xml
     val pickGpxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        uri?.let {
-            val input: InputStream? = try {
-                context.contentResolver.openInputStream(it)
-            } catch (e: Exception) {
-                null
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            val input: InputStream? = context.contentResolver.openInputStream(uri)
+            if (input == null) {
+                importMessage = AppStrings.get(R.string.t_23233f2d4ad4)
+                return@rememberLauncherForActivityResult
             }
-            input?.use { stream ->
+            input.use { stream ->
                 val bytes = stream.readBytes()
                 val gpxString = String(bytes, StandardCharsets.UTF_8)
-                viewModel.importTrackFromGpx(gpxString)
+                val ok = viewModel.importTrackFromGpx(gpxString)
+                importMessage = if (ok) {
+                    AppStrings.get(R.string.t_55cfde71cceb)
+                } else {
+                    AppStrings.get(R.string.t_adf07fd1c4b8)
+                }
             }
+        } catch (e: Exception) {
+            importMessage = "Error reading file: ${e.message}"
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("مسیرهای ذخیره شده") },
+                title = { Text(AppStrings.get(R.string.t_cc579a6a3173)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "بازگشت")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, AppStrings.get(R.string.t_a7976da7948a))
                     }
                 },
                 actions = {
-                    IconButton(onClick = { pickGpxLauncher.launch("application/gpx+xml") }) {
-                        Icon(Icons.Filled.FolderOpen, "وارد کردن GPX")
+                    IconButton(onClick = { pickGpxLauncher.launch("*/*") }) {
+                        Icon(Icons.Filled.FolderOpen, AppStrings.get(R.string.t_b3158f98c809))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -75,15 +99,31 @@ fun TrackingListScreen(
                     navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
                 )
             )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { pickGpxLauncher.launch("*/*") },
+                icon = { Icon(Icons.Filled.UploadFile, null) },
+                text = { Text(AppStrings.get(R.string.t_f688615de08c)) },
+                containerColor = MaterialTheme.colorScheme.primary
+            )
         }
     ) { padding ->
+        importMessage?.let { msg ->
+            LaunchedEffect(msg) {
+                // auto-clear after showing snackbar-like card
+            }
+        }
         if (state.isLoading) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         } else if (state.tracks.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(24.dp)
+                ) {
                     Icon(
                         Icons.Filled.Timeline,
                         null,
@@ -92,16 +132,27 @@ fun TrackingListScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "هیچ مسیری ذخیره نشده",
+                        AppStrings.get(R.string.t_ce33c3b1eed7),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "برای شروع ترکینگ، روی دکمه ضبط در نقشه بزنید",
+                        AppStrings.get(R.string.t_af97532e0374),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { pickGpxLauncher.launch("*/*") }) {
+                        Icon(Icons.Filled.UploadFile, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(AppStrings.get(R.string.t_442cdf8a7501))
+                    }
+                    importMessage?.let {
+                        Spacer(Modifier.height(12.dp))
+                        Text(it, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         } else {
@@ -109,36 +160,181 @@ fun TrackingListScreen(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                item {
+                    if (importMessage != null) {
+                        Text(
+                            importMessage!!,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { pickGpxLauncher.launch("*/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.UploadFile, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(AppStrings.get(R.string.t_442cdf8a7501))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 items(state.tracks, key = { it.id }) { track ->
                     TrackCard(
                         track = track,
+                        onApply = { onApplyTrack(track) },
                         onDelete = { viewModel.deleteTrack(track.id) },
                         onExportGpx = {
                             viewModel.buildGpxShareIntent(track)?.let { intent ->
                                 context.startActivity(
-                                    Intent.createChooser(intent, "خروجی GPX")
+                                    Intent.createChooser(intent, AppStrings.get(R.string.t_a21ad64c26f1))
                                 )
                             }
-                        }
+                        },
+                        onPublish = { publishTrack = track }
                     )
                 }
             }
         }
     }
+
+    publishTrack?.let { track ->
+        PublishTrailDialog(
+            track = track,
+            busy = publishBusy,
+            loggedIn = communityRepo.isLoggedIn,
+            onDismiss = { if (!publishBusy) publishTrack = null },
+            onPublish = { title, desc, activity, difficulty ->
+                scope.launch {
+                    publishBusy = true
+                    val result = communityRepo.publishTrack(
+                        track = track,
+                        title = title,
+                        description = desc,
+                        activity = activity,
+                        difficulty = difficulty
+                    )
+                    publishBusy = false
+                    result.fold(
+                        onSuccess = {
+                            importMessage = AppStrings.get(R.string.community_publish) + ": ${it.title}"
+                            publishTrack = null
+                        },
+                        onFailure = { e ->
+                            importMessage = e.message ?: "Publish failed"
+                        }
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PublishTrailDialog(
+    track: Track,
+    busy: Boolean,
+    loggedIn: Boolean,
+    onDismiss: () -> Unit,
+    onPublish: (title: String, desc: String, activity: String, difficulty: String) -> Unit
+) {
+    var title by remember(track.id) { mutableStateOf(track.name) }
+    var desc by remember { mutableStateOf("") }
+    var activity by remember { mutableStateOf("hiking") }
+    var difficulty by remember { mutableStateOf("moderate") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(AppStrings.get(R.string.community_publish_title)) },
+        text = {
+            Column {
+                if (!loggedIn) {
+                    Text(
+                        AppStrings.get(R.string.community_login_register),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(AppStrings.get(R.string.community_publish_title)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text(AppStrings.get(R.string.community_publish_desc)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(AppStrings.get(R.string.community_activity_hiking) + " / …", style = MaterialTheme.typography.labelSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("hiking", "mountaineering", "walking").forEach { a ->
+                        FilterChip(
+                            selected = activity == a,
+                            onClick = { activity = a },
+                            label = { Text(a.take(8)) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("easy", "moderate", "difficult", "very_difficult").forEach { d ->
+                        FilterChip(
+                            selected = difficulty == d,
+                            onClick = { difficulty = d },
+                            label = { Text(d.take(6)) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = loggedIn && !busy && track.waypoints.size >= 2 && title.isNotBlank(),
+                onClick = { onPublish(title, desc, activity, difficulty) }
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp))
+                else Text(AppStrings.get(R.string.community_publish))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) {
+                Text(AppStrings.get(R.string.community_close))
+            }
+        }
+    )
 }
 
 @Composable
 private fun TrackCard(
     track: Track,
+    onApply: () -> Unit,
     onDelete: () -> Unit,
-    onExportGpx: () -> Unit
+    onExportGpx: () -> Unit,
+    onPublish: () -> Unit = {}
 ) {
     val dateFormat = remember { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US) }
+    val canApply = track.waypoints.size >= 2
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (canApply) Modifier.clickable(onClick = onApply) else Modifier
+            ),
         shape = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        colors = if (canApply) {
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        } else {
+            CardDefaults.cardColors()
+        }
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -152,13 +348,20 @@ private fun TrackCard(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onPublish) {
+                    Icon(
+                        Icons.Filled.CloudUpload,
+                        AppStrings.get(R.string.community_publish),
+                        tint = MaterialTheme.colorScheme.tertiary
+                    )
+                }
                 IconButton(onClick = onExportGpx) {
-                    Icon(Icons.Filled.Share, "خروجی GPX", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Filled.Share, AppStrings.get(R.string.t_a21ad64c26f1), tint = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = onDelete) {
                     Icon(
                         Icons.Filled.Delete,
-                        "حذف",
+                        AppStrings.get(R.string.t_3b9854e1bb2b),
                         tint = MaterialTheme.colorScheme.error
                     )
                 }
@@ -167,28 +370,28 @@ private fun TrackCard(
             Spacer(Modifier.height(8.dp))
 
             Row(modifier = Modifier.fillMaxWidth()) {
-                StatItem(label = "تاریخ", value = dateFormat.format(Date(track.startTime)))
+                StatItem(label = AppStrings.get(R.string.t_addba093d908), value = dateFormat.format(Date(track.startTime)))
             }
 
             Spacer(Modifier.height(4.dp))
 
             Row(modifier = Modifier.fillMaxWidth()) {
-                StatItem(label = "مسافت", value = GeoUtils.formatDistance(track.distance))
+                StatItem(label = AppStrings.get(R.string.t_b19fc85c551d), value = GeoUtils.formatDistance(track.distance))
                 Spacer(Modifier.width(16.dp))
-                StatItem(label = "ارتفاع شروع", value = "${track.startElevation.toInt()}م")
+                StatItem(label = AppStrings.get(R.string.t_be2f46d75a82), value = "${track.startElevation.toInt()} m")
                 Spacer(Modifier.width(16.dp))
-                StatItem(label = "ارتفاع پایان", value = "${track.currentElevation.toInt()}م")
+                StatItem(label = AppStrings.get(R.string.t_09fd88e78fde), value = "${track.currentElevation.toInt()} m")
             }
 
             Spacer(Modifier.height(4.dp))
 
             Row(modifier = Modifier.fillMaxWidth()) {
-                StatItem(label = "نقاط", value = "${track.waypoints.size}")
+                StatItem(label = AppStrings.get(R.string.t_9f7c70391a34), value = "${track.waypoints.size}")
                 Spacer(Modifier.width(16.dp))
                 val minutes = (track.duration / 1000 / 60).toInt()
-                StatItem(label = "مدت", value = GeoUtils.formatDurationMinutes(minutes))
+                StatItem(label = AppStrings.get(R.string.t_fee7ec99a813), value = GeoUtils.formatDurationMinutes(minutes))
                 Spacer(Modifier.width(16.dp))
-                StatItem(label = "صعود", value = "${track.elevationGain.toInt()}م")
+                StatItem(label = AppStrings.get(R.string.t_3317adf544e6), value = "${track.elevationGain.toInt()} m")
             }
 
             GeoUtils.paceMinPerKm(track.distance, track.duration)?.let { pace ->
@@ -198,6 +401,18 @@ private fun TrackCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+            }
+
+            if (canApply) {
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onApply,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.Navigation, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(AppStrings.get(R.string.t_b293057f91a0))
+                }
             }
         }
     }

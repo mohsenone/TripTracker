@@ -1,4 +1,7 @@
 package com.peaks.tracker.ui.map
+import com.peaks.tracker.ui.i18n.AppStrings
+import com.peaks.tracker.R
+import androidx.compose.ui.res.stringResource
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -10,7 +13,6 @@ import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,7 +33,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -49,8 +55,10 @@ import com.peaks.tracker.data.model.SearchResult
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.model.Trail
 import com.peaks.tracker.data.map.MapStyleHelper
+import com.peaks.tracker.data.map.MapTileSources
 import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.ui.theme.ThemeMode
+import kotlinx.coroutines.launch
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -60,7 +68,6 @@ import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.text.DecimalFormat
 import java.util.concurrent.ConcurrentHashMap
-import androidx.compose.foundation.isSystemInDarkTheme
 import com.peaks.tracker.BuildConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,37 +75,65 @@ import com.peaks.tracker.BuildConfig
 fun MapScreen(
     onNavigateToPeakInfo: (Peak) -> Unit,
     onNavigateToTracks: () -> Unit,
-    onNavigateToTools: () -> Unit,
+    onNavigateToCommunity: () -> Unit = {},
+    onNavigateToTools: (com.peaks.tracker.ui.tools.ToolPage) -> Unit,
+    onNavigateToOfflineMaps: () -> Unit = { onNavigateToTools(com.peaks.tracker.ui.tools.ToolPage.OFFLINE_MAPS) },
     themeMode: ThemeMode,
     onCycleTheme: () -> Unit,
+    widgetMyLocation: Boolean = false,
+    widgetCompass: Boolean = false,
+    widgetAltitude: Boolean = false,
+    widgetSpeed: Boolean = false,
+    widgetCorner: String = "bottom_end",
+    /** Track id to apply when returning from saved-tracks list (v2.9.1). */
+    pendingApplyTrackId: String? = null,
+    onPendingApplyTrackConsumed: () -> Unit = {},
     viewModel: MapViewModel = viewModel()
 ) {
+    // Stable capture for non-composable map update lambdas (avoids clash with compose.viewModel())
+    val mapVm = viewModel
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val uiState by mapVm.uiState.collectAsStateWithLifecycle()
+    // High-frequency GPS/nav HUD — separate flow so 1 Hz GPS does not recompose the whole screen tree.
+    val gps by mapVm.gpsHud.collectAsStateWithLifecycle()
     var showPeaksList by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
-    var followUser by remember { mutableStateOf(true) }
+    // Follow / third-person: auto-on when live navigation starts
+    var followUser by remember { mutableStateOf(false) }
     val mapViewRef = remember { mutableStateOf<MapView?>(null) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     val offlineManager = remember {
         com.peaks.tracker.PeaksApplication.from(context).container.offlineMapManager
     }
     val prefs = remember {
         com.peaks.tracker.PeaksApplication.from(context).container.prefs
     }
-    val downloadState by offlineManager.state.collectAsStateWithLifecycle()
-    val systemDark = isSystemInDarkTheme()
-    val darkTheme = when (themeMode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+    val compassSensor = remember {
+        com.peaks.tracker.PeaksApplication.from(context).container.compassSensor
     }
-    // Re-read prefs when theme changes / after returning from tools (recomposition).
+    // Basemap style is user-selectable (topo default); app theme does not force tiles.
     val terrain3d = prefs.terrain3dEnabled
     val preferMbtiles = prefs.preferOfflineMbtiles
+    var mapStyleName by remember { mutableStateOf(prefs.mapStyleName) }
+    var showMapStylePicker by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) { grants ->
+        val locOk = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (locOk) {
+            viewModel.onLocationPermissionGranted()
+            mapViewRef.value
+                ?.overlays
+                ?.filterIsInstance<CompassMyLocationOverlay>()
+                ?.firstOrNull()
+                ?.enableMyLocation()
+        }
+    }
     LaunchedEffect(Unit) {
         val needed = mutableListOf<String>()
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -112,75 +147,451 @@ fun MapScreen(
         ) {
             needed += Manifest.permission.CAMERA
         }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.RECORD_AUDIO
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.ACTIVITY_RECOGNITION
+        }
+        // Tracking FGS notification on API 33+
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed += Manifest.permission.POST_NOTIFICATIONS
+        }
         if (needed.isNotEmpty()) {
             permissionLauncher.launch(needed.toTypedArray())
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("قله‌یاب", fontWeight = FontWeight.Bold)
+    // Apply track chosen from «مسیرهای ذخیره‌شده»
+    LaunchedEffect(pendingApplyTrackId) {
+        val id = pendingApplyTrackId ?: return@LaunchedEffect
+        viewModel.applySavedTrackById(id)
+        onPendingApplyTrackConsumed()
+    }
+
+    // Community nav / one-shot map errors
+    LaunchedEffect(uiState.mapMessage) {
+        val msg = uiState.mapMessage ?: return@LaunchedEffect
+        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        viewModel.clearMapMessage()
+    }
+
+    // Auto-enter third-person follow when navigation starts
+    LaunchedEffect(uiState.isNavigating) {
+        if (uiState.isNavigating) {
+            followUser = true
+            mapViewRef.value?.let { mv ->
+                val gp = GeoPoint(gps.userLat, gps.userLon)
+                mv.controller.setZoom(16.5)
+                mv.controller.animateTo(gp)
+                mv.overlays.filterIsInstance<MyLocationNewOverlay>()
+                    .firstOrNull()?.enableFollowLocation()
+            }
+        }
+    }
+
+    // Single compass subscription for marker + HUD (avoid double SensorEventListener)
+    val compassFlow = remember(compassSensor) { compassSensor.readings() }
+    val compassReading by compassFlow.collectAsStateWithLifecycle(
+        initialValue = com.peaks.tracker.data.sensors.CompassReading(0f, 0, false)
+    )
+    LaunchedEffect(compassReading) {
+        if (!compassReading.hasSensor) return@LaunchedEffect
+        mapViewRef.value
+            ?.overlays
+            ?.filterIsInstance<CompassMyLocationOverlay>()
+            ?.firstOrNull()
+            ?.setCompassAzimuth(compassReading.azimuthDegrees)
+        viewModel.updateCompassBearing(compassReading.azimuthDegrees)
+    }
+
+    /**
+     * Run [action] immediately (e.g. navigate), and close the drawer in parallel.
+     * Waiting for close() then navigating was fragile: the MapScreen coroutine scope
+     * can be cancelled mid-close and never reach the navigation call.
+     */
+    fun closeDrawerThen(action: () -> Unit) {
+        try {
+            action()
+        } finally {
+            scope.launch {
+                try {
+                    drawerState.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
+        drawerContent = {
+            ModalDrawerSheet(modifier = Modifier.width(312.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 20.dp)
+                ) {
+                    // Header
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                            .padding(horizontal = 20.dp, vertical = 18.dp)
+                    ) {
+                        Text(
+                            AppStrings.get(R.string.t_491b19fe0541),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                         Text(
                             if (uiState.isOnline) {
                                 "PeaksTracker ${BuildConfig.VERSION_NAME}"
                             } else {
-                                "آفلاین · v${BuildConfig.VERSION_NAME}"
+                                "Offline · v${BuildConfig.VERSION_NAME}"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
                         )
+                        if (!uiState.isOnline) {
+                            Text(
+                                AppStrings.get(R.string.t_84af78ea3e64),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF00897B),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                actions = {
-                    IconButton(onClick = { showSearch = !showSearch }) {
-                        Icon(Icons.Filled.Search, "جستجو", tint = MaterialTheme.colorScheme.onPrimary)
+
+                    DrawerSectionLabel(AppStrings.get(R.string.map))
+                    DrawerMenuItem(
+                        icon = Icons.Filled.Search,
+                        iconTint = Color(0xFF1565C0),
+                        iconBg = Color(0xFF1565C0).copy(alpha = 0.12f),
+                        label = AppStrings.get(R.string.t_8f7393ffdea8)
+                    ) { closeDrawerThen { showSearch = true } }
+                    DrawerMenuItem(
+                        icon = Icons.AutoMirrored.Filled.List,
+                        iconTint = Color(0xFF6A1B9A),
+                        iconBg = Color(0xFF6A1B9A).copy(alpha = 0.12f),
+                        label = AppStrings.get(R.string.t_86603e9a9c94)
+                    ) {
+                        closeDrawerThen {
+                            showPeaksList = true
+                            viewModel.loadPeaksNearby()
+                        }
                     }
-                    IconButton(onClick = { showPeaksList = !showPeaksList }) {
-                        Icon(Icons.AutoMirrored.Filled.List, "قله‌ها", tint = MaterialTheme.colorScheme.onPrimary)
+                    DrawerMenuItem(
+                        icon = Icons.Filled.MyLocation,
+                        iconTint = Color(0xFF0277BD),
+                        iconBg = Color(0xFF0277BD).copy(alpha = 0.12f),
+                        label = AppStrings.get(R.string.t_73d85b67f196)
+                    ) {
+                        closeDrawerThen {
+                            followUser = true
+                            mapViewRef.value?.let { mv ->
+                                val gp = GeoPoint(gps.userLat, gps.userLon)
+                                mv.controller.animateTo(gp)
+                                mv.overlays.filterIsInstance<MyLocationNewOverlay>()
+                                    .firstOrNull()?.enableFollowLocation()
+                            }
+                        }
                     }
-                    IconButton(onClick = onNavigateToTools) {
-                        Icon(Icons.Filled.Handyman, "ابزارها", tint = MaterialTheme.colorScheme.onPrimary)
+                    DrawerMenuItem(
+                        icon = Icons.Filled.Refresh,
+                        iconTint = Color(0xFF00838F),
+                        iconBg = Color(0xFF00838F).copy(alpha = 0.12f),
+                        label = AppStrings.get(R.string.t_4a1b7a4cb4e7)
+                    ) { closeDrawerThen { viewModel.loadPeaksNearby() } }
+                    if (uiState.isTracking) {
+                        DrawerMenuItem(
+                            icon = Icons.Filled.Stop,
+                            iconTint = Color(0xFFC62828),
+                            iconBg = Color(0xFFC62828).copy(alpha = 0.12f),
+                            label = AppStrings.get(R.string.t_54511b370943)
+                        ) { closeDrawerThen { viewModel.stopTracking() } }
+                    } else {
+                        DrawerMenuItem(
+                            icon = Icons.Filled.FiberManualRecord,
+                            iconTint = Color(0xFFC62828),
+                            iconBg = Color(0xFFC62828).copy(alpha = 0.12f),
+                            label = AppStrings.get(R.string.t_7cd6fdbea4f0)
+                        ) { closeDrawerThen { viewModel.startTracking() } }
                     }
-                    IconButton(onClick = onNavigateToTracks) {
-                        Icon(Icons.Filled.Timeline, "مسیرها", tint = MaterialTheme.colorScheme.onPrimary)
+                    DrawerMenuItem(
+                        icon = Icons.Filled.Layers,
+                        iconTint = Color(0xFF455A64),
+                        iconBg = Color(0xFF455A64).copy(alpha = 0.12f),
+                        label = "${AppStrings.get(R.string.t_2fc92ccebbcb)}: ${MapTileSources.displayLabel(MapTileSources.byName(mapStyleName))}"
+                    ) { closeDrawerThen { showMapStylePicker = true } }
+                    DrawerMenuItem(
+                        icon = Icons.Filled.CloudDownload,
+                        iconTint = Color(0xFF2E7D32),
+                        iconBg = Color(0xFF2E7D32).copy(alpha = 0.12f),
+                        label = AppStrings.get(R.string.t_186198c3e8b6)
+                    ) { closeDrawerThen(onNavigateToOfflineMaps) }
+                    DrawerMenuItem(
+                        icon = Icons.Filled.Timeline,
+                        iconTint = Color(0xFF5D4037),
+                        iconBg = Color(0xFF5D4037).copy(alpha = 0.12f),
+                        label = AppStrings.get(R.string.t_04adae735272)
+                    ) { closeDrawerThen(onNavigateToTracks) }
+                    DrawerMenuItem(
+                        icon = Icons.Filled.Public,
+                        iconTint = Color(0xFF1565C0),
+                        iconBg = Color(0xFF1565C0).copy(alpha = 0.12f),
+                        label = AppStrings.get(R.string.community_trails)
+                    ) { closeDrawerThen(onNavigateToCommunity) }
+                    DrawerMenuItem(
+                        icon = Icons.Filled.Terrain,
+                        iconTint = if (uiState.showCommunityOnMap) Color(0xFF00838F) else Color(0xFF90A4AE),
+                        iconBg = Color(0xFF00838F).copy(alpha = 0.12f),
+                        label = if (uiState.showCommunityOnMap) {
+                            AppStrings.get(R.string.community_map_layer_on)
+                        } else {
+                            AppStrings.get(R.string.community_map_layer_off)
+                        }
+                    ) {
+                        closeDrawerThen {
+                            mapVm.setShowCommunityOnMap(!uiState.showCommunityOnMap)
+                        }
                     }
-                    IconButton(onClick = onCycleTheme) {
-                        Icon(
-                            when (themeMode) {
-                                ThemeMode.LIGHT -> Icons.Filled.LightMode
-                                ThemeMode.DARK -> Icons.Filled.DarkMode
-                                ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
-                            },
-                            "تم",
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
+                    DrawerMenuItem(
+                        icon = when (themeMode) {
+                            ThemeMode.LIGHT -> Icons.Filled.LightMode
+                            ThemeMode.DARK -> Icons.Filled.DarkMode
+                            ThemeMode.SYSTEM -> Icons.Filled.BrightnessAuto
+                        },
+                        iconTint = Color(0xFFF9A825),
+                        iconBg = Color(0xFFF9A825).copy(alpha = 0.15f),
+                        label = AppStrings.get(R.string.t_4af20679e368)
+                    ) { closeDrawerThen(onCycleTheme) }
+
+                    // All tools live on the main menu (Tools hub removed).
+                    DrawerSectionLabel(AppStrings.get(R.string.tools))
+                    val toolEntries = listOf(
+                        DrawerTool(Icons.Filled.Explore, Color(0xFFD84315), AppStrings.get(R.string.t_0674b23b4caa), com.peaks.tracker.ui.tools.ToolPage.COMPASS),
+                        DrawerTool(Icons.Filled.Terrain, Color(0xFF6A1B9A), AppStrings.get(R.string.t_8ece16e7b34a), com.peaks.tracker.ui.tools.ToolPage.ALTIMETER),
+                        DrawerTool(Icons.Filled.FlashlightOn, Color(0xFFF9A825), AppStrings.get(R.string.t_affcd9e8e03a), com.peaks.tracker.ui.tools.ToolPage.FLASHLIGHT),
+                        DrawerTool(Icons.Filled.Sos, Color(0xFFC62828), AppStrings.get(R.string.t_a4b63ccd5ca1), com.peaks.tracker.ui.tools.ToolPage.SOS),
+                        DrawerTool(Icons.Filled.Straighten, Color(0xFF00838F), AppStrings.get(R.string.t_3256d3f1d2c4), com.peaks.tracker.ui.tools.ToolPage.DISTANCE),
+                        DrawerTool(Icons.Filled.WbSunny, Color(0xFFEF6C00), AppStrings.get(R.string.t_a8154349e438), com.peaks.tracker.ui.tools.ToolPage.SUN),
+                        DrawerTool(Icons.Filled.Checklist, Color(0xFF2E7D32), AppStrings.get(R.string.t_fdef6a2cdcbd), com.peaks.tracker.ui.tools.ToolPage.CHECKLIST),
+                        DrawerTool(Icons.Filled.Speed, Color(0xFF1565C0), AppStrings.get(R.string.t_8f9fc45814e6), com.peaks.tracker.ui.tools.ToolPage.SPEEDOMETER),
+                        DrawerTool(Icons.Filled.Speed, Color(0xFF00838F), AppStrings.get(R.string.t_73c9092d8aa8), com.peaks.tracker.ui.tools.ToolPage.PACE),
+                        DrawerTool(Icons.Filled.SwapHoriz, Color(0xFF5D4037), AppStrings.get(R.string.t_65e684a8ae47), com.peaks.tracker.ui.tools.ToolPage.CONVERTER),
+                        DrawerTool(Icons.Filled.SquareFoot, Color(0xFF3949AB), AppStrings.get(R.string.t_5f7faed9ebd6), com.peaks.tracker.ui.tools.ToolPage.LEVELER),
+                        DrawerTool(Icons.Filled.MyLocation, Color(0xFF00838F), AppStrings.get(R.string.t_e2562d3458d6), com.peaks.tracker.ui.tools.ToolPage.MY_PIN),
+                        DrawerTool(Icons.Filled.Compress, Color(0xFF5E35B1), AppStrings.get(R.string.t_c60e4c9cd653), com.peaks.tracker.ui.tools.ToolPage.AIR_PRESSURE),
+                        DrawerTool(Icons.Filled.SignalCellularAlt, Color(0xFF00695C), AppStrings.get(R.string.t_1e1fa4e65a02), com.peaks.tracker.ui.tools.ToolPage.SIGNAL),
+                        DrawerTool(Icons.Filled.Sensors, Color(0xFF6D4C41), AppStrings.get(R.string.t_a6509386fdf4), com.peaks.tracker.ui.tools.ToolPage.METAL_DETECTOR),
+                        DrawerTool(Icons.Filled.DirectionsWalk, Color(0xFF2E7D32), AppStrings.get(R.string.t_ff925f345fdd), com.peaks.tracker.ui.tools.ToolPage.STEPS),
+                        DrawerTool(Icons.Filled.ZoomIn, Color(0xFF00838F), AppStrings.get(R.string.t_c6ec80e5881d), com.peaks.tracker.ui.tools.ToolPage.MAGNIFIER),
+                        DrawerTool(Icons.Filled.DarkMode, Color(0xFF283593), AppStrings.get(R.string.t_39a342beb641), com.peaks.tracker.ui.tools.ToolPage.NIGHT_CAM),
+                        DrawerTool(Icons.Filled.Mic, Color(0xFF6A1B9A), AppStrings.get(R.string.t_cf4db8f1d716), com.peaks.tracker.ui.tools.ToolPage.SOUND_METER),
+                        DrawerTool(Icons.Filled.Favorite, Color(0xFFC62828), AppStrings.get(R.string.t_0c6642330c19), com.peaks.tracker.ui.tools.ToolPage.HEART_RATE),
+                        DrawerTool(Icons.Filled.Highlight, Color(0xFFF9A825), AppStrings.get(R.string.t_339a32ddfb00), com.peaks.tracker.ui.tools.ToolPage.SCREEN_TORCH),
+                        DrawerTool(Icons.Filled.RecordVoiceOver, Color(0xFF00695C), AppStrings.get(R.string.t_ac2d4f3adf1b), com.peaks.tracker.ui.tools.ToolPage.WALKIE_TALKIE),
+                        DrawerTool(Icons.Filled.SwapHoriz, Color(0xFF4527A0), AppStrings.get(R.string.t_bf73826db5f8), com.peaks.tracker.ui.tools.ToolPage.FILE_TRANSFER),
+                        DrawerTool(Icons.Filled.Wifi, Color(0xFF0277BD), AppStrings.get(R.string.t_442b0162282f), com.peaks.tracker.ui.tools.ToolPage.LAN_INFO),
+                        DrawerTool(Icons.Filled.Settings, Color(0xFF37474F), AppStrings.get(R.string.settings), com.peaks.tracker.ui.tools.ToolPage.SETTINGS)
+                    )
+                    toolEntries.forEach { entry ->
+                        DrawerMenuItem(
+                            icon = entry.icon,
+                            iconTint = entry.color,
+                            iconBg = entry.color.copy(alpha = 0.12f),
+                            label = entry.label
+                        ) {
+                            closeDrawerThen { onNavigateToTools(entry.page) }
+                        }
                     }
+
+                    Spacer(Modifier.height(12.dp))
+                    AltitudeDrawerCard(
+                        altitudeM = if (gps.gpsHasFix) gps.userAltitude else null,
+                        gpsOk = gps.gpsHasFix,
+                        accuracyM = gps.gpsAccuracy,
+                        provider = gps.locationProvider,
+                        degraded = gps.locationDegraded,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
                 }
-            )
+            }
         }
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+    ) {
+        // Full-bleed map — no top app bar, no FABs (only hamburger + contextual cards)
+        Box(modifier = Modifier.fillMaxSize()) {
             OsmMapView(
                 uiState = uiState,
+                gps = gps,
                 followUser = followUser,
-                darkTheme = darkTheme,
+                navigationMode = uiState.isNavigating,
                 preferOfflineMbtiles = preferMbtiles,
                 terrain3dEnabled = terrain3d,
+                mapStyleName = mapStyleName,
                 offlineManager = offlineManager,
                 onPeakClicked = { peak -> viewModel.selectPeak(peak) },
                 onMapTap = { lat, lon -> viewModel.onMapTap(lat, lon) },
+                onCommunityTrailClick = { id -> viewModel.selectCommunityTrail(id) },
+                onUserPan = { followUser = false },
                 onMapViewReady = { mv ->
                     mapViewRef.value = mv
                     com.peaks.tracker.PeaksApplication.from(context).container.setMapView(mv)
+                    // Seed direction immediately (don't wait for next sensor delta)
+                    val az = if (compassReading.hasSensor) {
+                        compassReading.azimuthDegrees
+                    } else if (gps.hasCompassHeading) {
+                        gps.userBearing
+                    } else {
+                        null
+                    }
+                    if (az != null) {
+                        mv.overlays
+                            .filterIsInstance<CompassMyLocationOverlay>()
+                            .firstOrNull()
+                            ?.setCompassAzimuth(az)
+                    }
                 }
             )
+
+            // Hamburger always on top (zIndex) so widgets never steal the menu.
+            FilledIconButton(
+                onClick = { scope.launch { drawerState.open() } },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(12.dp)
+                    .zIndex(20f),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
+            ) {
+                Icon(Icons.Filled.Menu, contentDescription = "Menu")
+            }
+
+            // Widgets only when user enabled at least one (default: none).
+            if (widgetMyLocation || widgetCompass || widgetAltitude || widgetSpeed) {
+                val corner = HudCorner.fromKey(widgetCorner)
+                val hudAlign = when (corner) {
+                    HudCorner.TOP_START -> Alignment.TopStart
+                    HudCorner.TOP_END -> Alignment.TopEnd
+                    HudCorner.BOTTOM_START -> Alignment.BottomStart
+                    HudCorner.BOTTOM_END -> Alignment.BottomEnd
+                }
+                MapHudWidgets(
+                    showCompass = widgetCompass,
+                    showAltitude = widgetAltitude,
+                    showSpeed = widgetSpeed,
+                    showMyLocation = widgetMyLocation,
+                    compassDeg = if (compassReading.hasSensor) {
+                        compassReading.azimuthDegrees
+                    } else if (gps.hasCompassHeading) {
+                        gps.userBearing
+                    } else {
+                        null
+                    },
+                    altitudeM = gps.userAltitude,
+                    speedKmh = if (gps.gpsHasFix) gps.gpsSpeedMps * 3.6 else null,
+                    gpsOk = gps.gpsHasFix,
+                    onMyLocation = {
+                        followUser = true
+                        mapViewRef.value?.let { mv ->
+                            val gp = GeoPoint(gps.userLat, gps.userLon)
+                            mv.controller.animateTo(gp)
+                            if (mv.zoomLevelDouble < 15.0) mv.controller.setZoom(15.5)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(hudAlign)
+                        .then(
+                            if (corner == HudCorner.TOP_START || corner == HudCorner.TOP_END) {
+                                Modifier.statusBarsPadding()
+                            } else {
+                                Modifier.navigationBarsPadding()
+                            }
+                        )
+                        .padding(12.dp)
+                        .zIndex(5f)
+                )
+            }
+
+            // Contextual overlays only (active session / selection)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 12.dp, top = 64.dp, end = 12.dp)
+            ) {
+                if (uiState.isNavigating && uiState.appliedTrack != null) {
+                    LiveNavCard(
+                        track = uiState.appliedTrack!!,
+                        remainingMeters = gps.distanceToNavEnd,
+                        bearingToEnd = gps.bearingToNavEnd,
+                        progressIndex = gps.navProgressIndex,
+                        userBearing = gps.userBearing,
+                        speedMps = gps.gpsSpeedMps,
+                        onStop = {
+                            followUser = false
+                            viewModel.stopNavigation()
+                        }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (uiState.targetPeak != null && !uiState.isNavigating) {
+                    TargetCard(
+                        peak = uiState.targetPeak!!,
+                        routeDistance = uiState.routeDistance,
+                        isLoadingRoute = uiState.isLoadingRoute,
+                        userAltitude = gps.userAltitude,
+                        distanceMeters = gps.distanceToTarget,
+                        bearing = gps.bearingToTarget,
+                        onClear = { viewModel.clearTarget() }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (uiState.isTracking) {
+                    TrackingInfoCard(track = uiState.currentTrack)
+                    Spacer(Modifier.height(8.dp))
+                }
+                val selectedCommunity = uiState.communityTrails.find {
+                    it.id == uiState.selectedCommunityTrailId
+                }
+                if (selectedCommunity != null && !uiState.isNavigating) {
+                    CommunityTrailMapCard(
+                        trail = selectedCommunity,
+                        onNavigate = {
+                            followUser = true
+                            viewModel.navigateCommunityTrail(selectedCommunity.id)
+                        },
+                        onDismiss = { viewModel.selectCommunityTrail(null) }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (uiState.tappedPoint != null) {
+                    TappedElevationCard(
+                        lat = uiState.tappedPoint!!.lat,
+                        lon = uiState.tappedPoint!!.lon,
+                        elevation = uiState.tappedElevation,
+                        isLoading = uiState.isLoadingTappedElev,
+                        userLat = gps.userLat,
+                        userLon = gps.userLon,
+                        onClose = { viewModel.clearTappedPoint() }
+                    )
+                }
+            }
 
             if (showSearch) {
                 AdvancedSearchPanel(
@@ -205,158 +616,6 @@ fun MapScreen(
                 )
             }
 
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp)
-            ) {
-                if (!uiState.isOnline) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF546E7A)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-                    ) {
-                        Text(
-                            "حالت آفلاین — نقشهٔ کش‌شده در دسترس است",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (uiState.targetPeak != null) {
-                    TargetCard(
-                        peak = uiState.targetPeak!!,
-                        routeDistance = uiState.routeDistance,
-                        isLoadingRoute = uiState.isLoadingRoute,
-                        userAltitude = uiState.userAltitude,
-                        distanceMeters = uiState.distanceToTarget,
-                        bearing = uiState.bearingToTarget,
-                        onClear = { viewModel.clearTarget() }
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                if (uiState.isTracking) {
-                    TrackingInfoCard(track = uiState.currentTrack)
-                }
-                Spacer(Modifier.height(8.dp))
-                if (uiState.tappedPoint != null) {
-                    TappedElevationCard(
-                        lat = uiState.tappedPoint!!.lat,
-                        lon = uiState.tappedPoint!!.lon,
-                        elevation = uiState.tappedElevation,
-                        isLoading = uiState.isLoadingTappedElev,
-                        userLat = uiState.userLat,
-                        userLon = uiState.userLon,
-                        onClose = { viewModel.clearTappedPoint() }
-                    )
-                }
-            }
-
-            // Quick SOS FAB (top-end)
-            FloatingActionButton(
-                onClick = onNavigateToTools,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp),
-                containerColor = Color(0xFFD32F2F),
-                contentColor = Color.White
-            ) {
-                Icon(Icons.Filled.Sos, "SOS")
-            }
-
-            GpsElevationCard(
-                altitude = uiState.userAltitude,
-                source = uiState.userAltitudeSource,
-                hasFix = uiState.gpsHasFix,
-                accuracy = uiState.gpsAccuracy,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = 92.dp)
-            )
-
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(16.dp)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                if (uiState.isTracking) {
-                    FloatingActionButton(
-                        onClick = { viewModel.stopTracking() },
-                        containerColor = Color(0xFFE53935)
-                    ) {
-                        Icon(Icons.Filled.Stop, "توقف")
-                    }
-                } else {
-                    FloatingActionButton(
-                        onClick = { viewModel.startTracking() },
-                        containerColor = MaterialTheme.colorScheme.primary
-                    ) {
-                        Icon(Icons.Filled.FiberManualRecord, "شروع ترکینگ")
-                    }
-                }
-                SmallFloatingActionButton(
-                    onClick = { viewModel.loadPeaksNearby() },
-                    containerColor = MaterialTheme.colorScheme.secondary
-                ) {
-                    Icon(Icons.Filled.Refresh, "بروزرسانی")
-                }
-                SmallFloatingActionButton(
-                    onClick = { followUser = !followUser },
-                    containerColor = if (followUser)
-                        MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Icon(
-                        if (followUser) Icons.Filled.MyLocation else Icons.Filled.LocationSearching,
-                        "دنبال‌کردن موقعیت"
-                    )
-                }
-                SmallFloatingActionButton(
-                    onClick = {
-                        if (!uiState.isOnline) {
-                            Toast.makeText(
-                                context,
-                                "برای دانلود نقشه آفلاین باید آنلاین باشید",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            mapViewRef.value?.let { mv ->
-                                offlineManager.downloadArea(
-                                    mv, uiState.userLat, uiState.userLon,
-                                    radiusMeters = 12000.0, zoomMin = 10, zoomMax = 14
-                                )
-                            }
-                        }
-                    },
-                    containerColor = Color(0xFF00897B)
-                ) {
-                    Icon(Icons.Filled.Download, "دانلود نقشه آفلاین")
-                }
-            }
-
-            when (val ds = downloadState) {
-                is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Starting -> {
-                    OfflineBanner(text = "در حال آماده‌سازی دانلود نقشه…", color = Color(0xFF00897B))
-                }
-                is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Progress -> {
-                    OfflineBanner(
-                        text = "در حال دانلود نقشه آفلاین… (${ds.downloaded} تایل)",
-                        color = Color(0xFF00897B)
-                    )
-                }
-                is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Done -> {
-                    OfflineBanner(text = "نقشه آفلاین ذخیره شد ✓", color = Color(0xFF2E7D32))
-                }
-                is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Failed -> {
-                    OfflineBanner(text = "خطا در دانلود: ${ds.reason}", color = Color(0xFFE53935))
-                }
-                else -> {}
-            }
-
             uiState.selectedPeak?.let { peak ->
                 PeakInfoPopup(
                     peak = peak,
@@ -368,18 +627,21 @@ fun MapScreen(
                     selectedTrailId = uiState.selectedTrail?.id,
                     driveDistance = uiState.driveDistance,
                     isLoadingDrive = uiState.isLoadingDrive,
-                    distanceMeters = uiState.distanceToSelected,
-                    bearing = uiState.bearingToSelected,
+                    distanceMeters = gps.distanceToSelected,
+                    bearing = gps.bearingToSelected,
                     onSelectTrail = { viewModel.selectTrail(it) },
                     onDismiss = { viewModel.clearSelection() },
                     onViewDetails = { onNavigateToPeakInfo(peak) },
                     onTrackToPeak = {
-                        viewModel.setTargetPeak(peak)
+                        // Live nav with purple path to the peak (route or straight-line).
+                        viewModel.startLiveNavToPeak(peak)
                         if (!uiState.isTracking) viewModel.startTracking(peak.name)
-                        else viewModel.setTargetPeak(peak)
                         viewModel.clearSelection()
                     },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp)
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp)
                 )
             }
 
@@ -387,33 +649,291 @@ fun MapScreen(
                 PeaksSidebar(
                     peaks = uiState.peaks,
                     isLoading = uiState.isLoadingPeaks,
-                    userLat = uiState.userLat,
-                    userLon = uiState.userLon,
+                    userLat = gps.userLat,
+                    userLon = gps.userLon,
                     onPeakClick = { viewModel.selectPeak(it); showPeaksList = false },
                     onDismiss = { showPeaksList = false },
                     error = uiState.peaksError
+                )
+            }
+
+            if (showMapStylePicker) {
+                MapStylePickerDialog(
+                    selectedName = mapStyleName,
+                    onSelect = { name ->
+                        mapStyleName = name
+                        prefs.mapStyleName = name
+                        mapViewRef.value?.let { mv ->
+                            MapStyleHelper.applyMapStyle(
+                                context = context,
+                                mapView = mv,
+                                preferOfflineMbtiles = preferMbtiles && offlineManager.isMbtilesInstalled(),
+                                mbtilesFile = offlineManager.mbtilesFile(),
+                                styleName = name
+                            )
+                        }
+                        showMapStylePicker = false
+                    },
+                    onDismiss = { showMapStylePicker = false }
+                )
+            }
+            // Banner lives permanently in MainActivity (bottom strip) so it is not
+            // destroyed when map overlays recompose.
+        }
+    }
+}
+
+@Composable
+private fun MapStylePickerDialog(
+    selectedName: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(AppStrings.get(R.string.t_2fc92ccebbcb), fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    AppStrings.get(R.string.t_4bda72a7a985),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                MapTileSources.SELECTABLE_STYLES.forEach { source ->
+                    val name = source.name()
+                    val selected = name == selectedName
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(name) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = when (name) {
+                                    MapTileSources.OPEN_TOPO_MAP.name(),
+                                    MapTileSources.ESRI_WORLD_TOPO.name() -> Icons.Filled.Terrain
+                                    MapTileSources.ESRI_SATELLITE.name() -> Icons.Filled.Public
+                                    MapTileSources.CARTO_DARK.name() -> Icons.Filled.DarkMode
+                                    else -> Icons.Filled.Map
+                                },
+                                contentDescription = null,
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    MapTileSources.displayLabelFa(source),
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Text(
+                                    MapTileSources.displaySubtitleFa(source),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(AppStrings.get(R.string.t_fa882772c9b6))
+            }
+        }
+    )
+}
+
+private data class DrawerTool(
+    val icon: ImageVector,
+    val color: Color,
+    val label: String,
+    val page: com.peaks.tracker.ui.tools.ToolPage
+)
+
+@Composable
+private fun DrawerSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun DrawerMenuItem(
+    icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    label: String,
+    onClick: () -> Unit
+) {
+    NavigationDrawerItem(
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        },
+        label = {
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+        },
+        selected = false,
+        onClick = onClick,
+        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+    )
+}
+
+@Composable
+private fun AltitudeDrawerCard(
+    altitudeM: Double?,
+    gpsOk: Boolean,
+    accuracyM: Float,
+    provider: String = "none",
+    degraded: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val statusColor = when {
+        !gpsOk -> MaterialTheme.colorScheme.error
+        degraded -> Color(0xFFF9A825)
+        else -> Color(0xFF2E7D32)
+    }
+    val statusText = when {
+        !gpsOk -> AppStrings.get(R.string.gps_searching)
+        else -> AppStrings.get(
+            R.string.fmt_location_provider_acc,
+            locationProviderLabel(provider),
+            accuracyM.toInt()
+        )
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        tonalElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(statusColor.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Terrain,
+                    contentDescription = null,
+                    tint = statusColor,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = AppStrings.get(R.string.elevation),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = altitudeM?.let {
+                        "${it.toInt()} ${AppStrings.get(R.string.unit_m)}"
+                    } ?: "—",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColor
                 )
             }
         }
     }
 }
 
+/** Localized short label for multi-provider location sources. */
+@Composable
+private fun locationProviderLabel(provider: String): String = when (provider.lowercase()) {
+    "gps" -> AppStrings.get(R.string.loc_provider_gps)
+    "fused" -> AppStrings.get(R.string.loc_provider_fused)
+    "network" -> AppStrings.get(R.string.loc_provider_network)
+    "passive" -> AppStrings.get(R.string.loc_provider_passive)
+    "last" -> AppStrings.get(R.string.loc_provider_last)
+    else -> provider.ifBlank { AppStrings.get(R.string.loc_provider_unknown) }
+}
+
 @Composable
 private fun OsmMapView(
     uiState: MapUiState,
+    gps: MapGpsHudState,
     followUser: Boolean,
-    darkTheme: Boolean,
+    navigationMode: Boolean = false,
     preferOfflineMbtiles: Boolean,
     terrain3dEnabled: Boolean,
+    mapStyleName: String,
     offlineManager: com.peaks.tracker.data.map.OfflineMapManager,
     onPeakClicked: (Peak) -> Unit,
     onMapTap: (Double, Double) -> Unit,
+    onCommunityTrailClick: (String) -> Unit = {},
+    onUserPan: () -> Unit,
     onMapViewReady: (MapView) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var mapView by remember { mutableStateOf<MapView?>(null) }
+    val followState = rememberUpdatedState(followUser)
+    val onUserPanState = rememberUpdatedState(onUserPan)
+    val onCommunityClickState = rememberUpdatedState(onCommunityTrailClick)
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -430,21 +950,26 @@ private fun OsmMapView(
         }
     }
 
-    // Theme / offline / 3D changes must update the live MapView without restart.
-    LaunchedEffect(darkTheme, preferOfflineMbtiles, terrain3dEnabled, offlineManager.isMbtilesInstalled()) {
+    // Offline / style / 3D changes update live MapView.
+    LaunchedEffect(
+        preferOfflineMbtiles,
+        terrain3dEnabled,
+        mapStyleName,
+        offlineManager.isMbtilesInstalled()
+    ) {
         val mv = mapView ?: return@LaunchedEffect
-        val mb = offlineManager.mbtilesFileForTheme(darkTheme)
+        val mb = offlineManager.mbtilesFile()
         MapStyleHelper.applyMapStyle(
             context = context,
             mapView = mv,
-            darkTheme = darkTheme,
             preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
-            mbtilesFile = mb
+            mbtilesFile = mb,
+            styleName = mapStyleName
         )
         MapStyleHelper.applyTerrain3d(mv, terrain3dEnabled)
     }
 
-    // Only re-bind heavy overlays when structural map data changes (not every GPS tick).
+    // Structural overlay rebuild only — navProgressIndex intentionally excluded (updates remaining path lightly).
     val overlayKey = remember(
         uiState.peaks,
         uiState.route,
@@ -452,7 +977,13 @@ private fun OsmMapView(
         uiState.selectedTrail,
         uiState.trails,
         uiState.currentTrack?.waypoints?.size,
-        uiState.tappedPoint
+        uiState.appliedTrack?.id,
+        uiState.appliedTrack?.waypoints?.size,
+        uiState.isNavigating,
+        uiState.tappedPoint,
+        uiState.communityTrails,
+        uiState.showCommunityOnMap,
+        uiState.selectedCommunityTrailId
     ) {
         listOf(
             uiState.peaks.size,
@@ -462,7 +993,14 @@ private fun OsmMapView(
             uiState.selectedTrail?.id,
             uiState.trails.size,
             uiState.currentTrack?.waypoints?.size,
-            uiState.tappedPoint
+            uiState.appliedTrack?.id,
+            uiState.appliedTrack?.waypoints?.size,
+            uiState.isNavigating,
+            uiState.tappedPoint,
+            uiState.communityTrails.size,
+            uiState.showCommunityOnMap,
+            uiState.selectedCommunityTrailId,
+            uiState.communityTrails.map { it.id }
         )
     }
 
@@ -477,12 +1015,33 @@ private fun OsmMapView(
                 minZoomLevel = 4.0
                 maxZoomLevel = 19.0
                 controller.setZoom(13.0)
-                controller.setCenter(GeoPoint(uiState.userLat, uiState.userLon))
+                controller.setCenter(GeoPoint(gps.userLat, gps.userLon))
 
-                val locationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(ctx), this)
+                // Compass-driven direction: arrow rotates with magnetometer / rotation vector
+                val locationOverlay = CompassMyLocationOverlay(GpsMyLocationProvider(ctx), this)
                 locationOverlay.enableMyLocation()
-                locationOverlay.enableFollowLocation()
+                // Always show the directional chevron (compass supplies bearing continuously)
+                val directionIcon = buildThirdPersonDirectionIcon()
+                locationOverlay.setPersonIcon(directionIcon)
+                locationOverlay.setDirectionIcon(directionIcon)
+                locationOverlay.setPersonAnchor(0.5f, 0.5f)
+                locationOverlay.setDirectionAnchor(0.5f, 0.5f)
+                locationOverlay.isDrawAccuracyEnabled = true
+                // v2.4: never auto-follow on create — only when location button / nav pressed
+                locationOverlay.disableFollowLocation()
                 overlays.add(locationOverlay)
+
+                // Disable follow only on real finger drag (not programmatic animateTo/follow).
+                setOnTouchListener { _, event ->
+                    if (followState.value &&
+                        event.actionMasked == android.view.MotionEvent.ACTION_MOVE &&
+                        event.pointerCount >= 1
+                    ) {
+                        locationOverlay.disableFollowLocation()
+                        onUserPanState.value()
+                    }
+                    false // never consume — map keeps handling gestures
+                }
 
                 val tapOverlay = object : org.osmdroid.views.overlay.Overlay() {
                     override fun onSingleTapUp(e: android.view.MotionEvent?, mapView: MapView?): Boolean {
@@ -495,14 +1054,14 @@ private fun OsmMapView(
                 }
                 overlays.add(tapOverlay)
 
-                // Initial theme-aware tiles + optional 3D rotation.
-                val mb = offlineManager.mbtilesFileForTheme(darkTheme)
+                // Selected basemap + disk cache + 3D rotation (default on)
+                val mb = offlineManager.mbtilesFile()
                 MapStyleHelper.applyMapStyle(
                     context = ctx,
                     mapView = this,
-                    darkTheme = darkTheme,
                     preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
-                    mbtilesFile = mb
+                    mbtilesFile = mb,
+                    styleName = mapStyleName
                 )
                 MapStyleHelper.applyTerrain3d(this, terrain3dEnabled)
 
@@ -511,14 +1070,13 @@ private fun OsmMapView(
             }
         },
         update = { mv ->
-            // Live theme / offline / 3D sync on every composition path that reaches update.
-            val mb = offlineManager.mbtilesFileForTheme(darkTheme)
+            val mb = offlineManager.mbtilesFile()
             MapStyleHelper.applyMapStyle(
                 context = context,
                 mapView = mv,
-                darkTheme = darkTheme,
                 preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
-                mbtilesFile = mb
+                mbtilesFile = mb,
+                styleName = mapStyleName
             )
             MapStyleHelper.applyTerrain3d(mv, terrain3dEnabled)
 
@@ -526,10 +1084,31 @@ private fun OsmMapView(
                 if (followUser) enableFollowLocation() else disableFollowLocation()
             }
 
+            // Third-person nav: rotate map so user faces "up" (heading-up view)
+            if (navigationMode && followUser) {
+                val heading = gps.userBearing
+                if (heading != 0f || gps.gpsHasFix) {
+                    mv.mapOrientation = -heading
+                }
+            } else if (!terrain3dEnabled && !navigationMode) {
+                // Reset orientation when leaving nav (keep 3D free rotation intact)
+                if (kotlin.math.abs(mv.mapOrientation) > 0.5f && !followUser) {
+                    // leave as-is if user rotated manually in 3d; only reset after nav stop
+                }
+            }
+            if (!navigationMode && kotlin.math.abs(mv.mapOrientation) > 0.01f && !terrain3dEnabled) {
+                mv.mapOrientation = 0f
+            }
+
             // Skip full rebuild if only GPS card fields changed
             val keyHash = overlayKey.hashCode()
             val tag = mv.tag as? Int
             if (tag == keyHash) {
+                // Light path: update remaining-nav polyline only (no marker rebuild).
+                if (navigationMode) {
+                    updateRemainingNavPolyline(mv, uiState, gps)
+                    mv.invalidate()
+                }
                 return@AndroidView
             }
             mv.tag = keyHash
@@ -543,9 +1122,9 @@ private fun OsmMapView(
                 val marker = Marker(mv).apply {
                     position = GeoPoint(peak.lat, peak.lon)
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    icon = buildPeakMarkerIcon(context, peak.name ?: "قله")
-                    title = peak.name ?: "قله"
-                    snippet = if (peak.elevation != null) "${peak.elevation.toInt()}m" else "ارتفاع؟"
+                    icon = buildPeakMarkerIcon(context, peak.name ?: AppStrings.get(R.string.t_9817d4b7d49a))
+                    title = peak.name ?: AppStrings.get(R.string.t_9817d4b7d49a)
+                    snippet = if (peak.elevation != null) "${peak.elevation.toInt()}m" else AppStrings.get(R.string.t_a9b563c54fcd)
                     relatedObject = peak.id
                     setOnMarkerClickListener { _, _ ->
                         onPeakClicked(peak)
@@ -594,16 +1173,138 @@ private fun OsmMapView(
                 }
             }
 
-            if (uiState.route.isNotEmpty() && uiState.selectedTrail == null) {
+            // Community trails near user (Wikiloc-style map feed)
+            if (uiState.showCommunityOnMap) {
+                for (ct in uiState.communityTrails) {
+                    val geom = ct.geometry
+                    val selected = ct.id == uiState.selectedCommunityTrailId
+                    if (!geom.isNullOrEmpty() && geom.size >= 2) {
+                        val pts = geom.map { GeoPoint(it.lat, it.lon) }
+                        val line = Polyline().apply {
+                            setPoints(pts)
+                            outlinePaint.apply {
+                                color = AndroidColor.parseColor(
+                                    if (selected) "#E65100" else "#0288D1"
+                                )
+                                strokeWidth = if (selected) 9f else 5f
+                                alpha = if (selected) 230 else 160
+                            }
+                            title = ct.title
+                            // Polyline click → select + optional navigate
+                            setOnClickListener { _, _, _ ->
+                                onCommunityClickState.value(ct.id)
+                                true
+                            }
+                        }
+                        mv.overlays.add(line)
+                    }
+                    val startLat = ct.start_lat ?: geom?.firstOrNull()?.lat
+                    val startLon = ct.start_lon ?: geom?.firstOrNull()?.lon
+                    if (startLat != null && startLon != null) {
+                        mv.overlays.add(
+                            Marker(mv).apply {
+                                position = GeoPoint(startLat, startLon)
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                                title = ct.title
+                                snippet = buildString {
+                                    append(ct.activity)
+                                    append(" · +")
+                                    append(ct.elev_gain_m.toInt())
+                                    append(" m")
+                                    ct.distance_from_me_m?.let {
+                                        append(" · ")
+                                        append(
+                                            if (it >= 1000) String.format("%.0f km", it / 1000)
+                                            else "${it.toInt()} m"
+                                        )
+                                    }
+                                }
+                                relatedObject = "community:${ct.id}"
+                                icon = buildCommunityTrailIcon(context, selected)
+                                setOnMarkerClickListener { _, _ ->
+                                    onCommunityClickState.value(ct.id)
+                                    true
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Preview route (not yet in live nav) — indigo
+            if (uiState.route.isNotEmpty() && uiState.selectedTrail == null && !uiState.isNavigating) {
                 val pts = uiState.route.map { GeoPoint(it.lat, it.lon) }
                 val line = Polyline().apply {
                     setPoints(pts)
                     outlinePaint.apply {
-                        color = AndroidColor.parseColor("#3F51B5")
-                        strokeWidth = 5f
+                        color = AndroidColor.parseColor("#5E35B1")
+                        strokeWidth = 6f
+                        alpha = 180
                     }
                 }
                 mv.overlays.add(line)
+            }
+
+            // Live navigation path — purple (full + remaining highlight)
+            val applied = uiState.appliedTrack
+            if (applied != null && applied.waypoints.size >= 2) {
+                val geoPoints = applied.waypoints.map { GeoPoint(it.lat, it.lon, it.elevation) }
+                val progressIdx = gps.navProgressIndex.coerceIn(0, geoPoints.lastIndex)
+
+                // Full path (dimmer purple outline)
+                val fullLine = Polyline().apply {
+                    setPoints(geoPoints)
+                    outlinePaint.apply {
+                        color = AndroidColor.parseColor("#7B1FA2")
+                        strokeWidth = 12f
+                        alpha = 140
+                    }
+                }
+                mv.overlays.add(fullLine)
+
+                // Remaining path from progress → destination (bright purple)
+                if (progressIdx < geoPoints.lastIndex) {
+                    val remainingPts = buildList {
+                        // From user GPS if available, else from nearest progress point
+                        if (gps.gpsHasFix) {
+                            add(GeoPoint(gps.userLat, gps.userLon))
+                        }
+                        addAll(geoPoints.subList(progressIdx, geoPoints.size))
+                    }
+                    if (remainingPts.size >= 2) {
+                        val remainLine = Polyline().apply {
+                            setPoints(remainingPts)
+                            outlinePaint.apply {
+                                color = AndroidColor.parseColor("#AB47BC")
+                                strokeWidth = 14f
+                                alpha = 240
+                            }
+                            title = NAV_REMAINING_TITLE
+                        }
+                        mv.overlays.add(remainLine)
+                    }
+                }
+
+                val start = applied.waypoints.first()
+                val end = applied.waypoints.last()
+                mv.overlays.add(
+                    Marker(mv).apply {
+                        position = GeoPoint(start.lat, start.lon)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = buildNavEndpointIcon(context, isStart = true)
+                        relatedObject = "nav_start"
+                        title = AppStrings.get(R.string.t_db116c8bc01b)
+                    }
+                )
+                mv.overlays.add(
+                    Marker(mv).apply {
+                        position = GeoPoint(end.lat, end.lon)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = buildNavEndpointIcon(context, isStart = false)
+                        relatedObject = "nav_end"
+                        title = AppStrings.get(R.string.t_ef12fce28edc)
+                    }
+                )
             }
 
             val track = uiState.currentTrack
@@ -634,95 +1335,189 @@ private fun OsmMapView(
     )
 }
 
-/** Cache peak marker drawables to avoid reallocating bitmaps on every overlay rebuild. */
-private val peakMarkerCache = ConcurrentHashMap<String, Drawable>()
-
-private fun buildPeakMarkerIcon(context: android.content.Context, label: String = "قله"): Drawable {
-    val cacheKey = label.take(14)
-    peakMarkerCache[cacheKey]?.let { return it }
-
-    val w = 160
-    val h = 140
-    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    val paint = Paint().apply { isAntiAlias = true }
-
-    val cx = w / 2f
-    val triTop = 18f
-    val triBottom = 104f
-
-    paint.color = AndroidColor.argb(50, 0, 0, 0)
-    canvas.drawCircle(cx, triBottom - 4f, 20f, paint)
-
-    paint.color = AndroidColor.parseColor("#FF5722")
-    paint.style = Paint.Style.FILL
-    val path = Path().apply {
-        moveTo(cx, triTop)
-        lineTo(w - 22f, triBottom)
-        lineTo(22f, triBottom)
-        close()
+@Composable
+private fun CommunityTrailMapCard(
+    trail: com.peaks.tracker.data.model.CommunityTrail,
+    onNavigate: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val teal = Color(0xFF00695C)
+    Card(
+        colors = CardDefaults.cardColors(containerColor = teal.copy(alpha = 0.96f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Terrain,
+                    contentDescription = null,
+                    tint = Color(0xFFB2DFDB),
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = trail.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 2
+                    )
+                    Text(
+                        text = String.format(
+                            "%.1f km · +%d m · %s",
+                            trail.distance_m / 1000.0,
+                            trail.elev_gain_m.toInt(),
+                            trail.difficulty
+                        ),
+                        color = Color(0xFFB2DFDB),
+                        fontSize = 12.sp
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        tint = Color.White
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onNavigate,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = teal
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Navigation,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(AppStrings.get(R.string.community_navigate))
+            }
+        }
     }
-    canvas.drawPath(path, paint)
-
-    paint.style = Paint.Style.STROKE
-    paint.color = AndroidColor.WHITE
-    paint.strokeWidth = 4f
-    canvas.drawPath(path, paint)
-
-    paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.WHITE
-    val snow = Path().apply {
-        moveTo(cx, triTop)
-        lineTo(cx + 16f, 50f)
-        lineTo(cx + 5f, 44f)
-        lineTo(cx - 5f, 52f)
-        lineTo(cx - 16f, 44f)
-        close()
-    }
-    canvas.drawPath(snow, paint)
-
-    val labelY = triBottom + 20f
-    paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.parseColor("#FFF3E0")
-    val tw = if (label.length > 8) w - 16f else w - 40f
-    val left = (w - tw) / 2f
-    val rect = android.graphics.RectF(left, labelY, left + tw, labelY + 26f)
-    canvas.drawRoundRect(rect, 8f, 8f, paint)
-    paint.color = AndroidColor.parseColor("#E65100")
-    paint.style = Paint.Style.STROKE
-    paint.strokeWidth = 2f
-    canvas.drawRoundRect(rect, 8f, 8f, paint)
-
-    paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.parseColor("#E65100")
-    paint.textSize = 22f
-    paint.typeface = Typeface.DEFAULT_BOLD
-    paint.textAlign = Paint.Align.CENTER
-    val display = if (label.length > 14) label.take(13) + "…" else label
-    canvas.drawText(display, cx, labelY + 19f, paint)
-
-    val drawable = BitmapDrawable(context.resources, bitmap)
-    peakMarkerCache[cacheKey] = drawable
-    // Cap cache size for memory safety
-    if (peakMarkerCache.size > 80) {
-        val first = peakMarkerCache.keys.firstOrNull()
-        if (first != null) peakMarkerCache.remove(first)
-    }
-    return drawable
 }
 
-private fun buildDotMarker(context: android.content.Context): Drawable {
-    val size = 48
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    val paint = Paint().apply { isAntiAlias = true }
-    paint.color = AndroidColor.parseColor("#E91E63")
-    canvas.drawCircle(size / 2f, size / 2f, 16f, paint)
-    paint.color = AndroidColor.WHITE
-    paint.style = Paint.Style.STROKE
-    paint.strokeWidth = 4f
-    canvas.drawCircle(size / 2f, size / 2f, 16f, paint)
-    return BitmapDrawable(context.resources, bitmap)
+@Composable
+private fun LiveNavCard(
+    track: Track,
+    remainingMeters: Double?,
+    bearingToEnd: Double?,
+    progressIndex: Int,
+    userBearing: Float,
+    speedMps: Float,
+    onStop: () -> Unit
+) {
+    val totalPts = track.waypoints.size.coerceAtLeast(1)
+    val progressPct = ((progressIndex.toFloat() / (totalPts - 1).coerceAtLeast(1)) * 100f)
+        .toInt().coerceIn(0, 100)
+    val speedKmh = speedMps * 3.6f
+    val relativeTurn = if (bearingToEnd != null) {
+        GeoUtils.bearingDelta(userBearing.toDouble(), bearingToEnd)
+    } else 0.0
+    val purple = Color(0xFF6A1B9A)
+    val purpleLight = Color(0xFFCE93D8)
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = purple.copy(alpha = 0.95f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Dynamic turn / navigation glyph
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Navigation,
+                        contentDescription = null,
+                        tint = purpleLight,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .graphicsLayer {
+                                rotationZ = relativeTurn.toFloat()
+                            }
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        AppStrings.get(R.string.t_6d72199a397a),
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        track.name,
+                        color = purpleLight,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+                IconButton(onClick = onStop) {
+                    Icon(Icons.Filled.Close, AppStrings.get(R.string.t_9dfc4602c4be), tint = Color.White)
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                remainingMeters?.let { GeoUtils.formatDistance(it) } ?: "—",
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 28.sp
+            )
+            Text(
+                when {
+                    relativeTurn > 30 -> "Turn right · ${bearingToEnd?.toInt() ?: "—"}°"
+                    relativeTurn < -30 -> "Turn left · ${bearingToEnd?.toInt() ?: "—"}°"
+                    else -> "Continue straight · ${bearingToEnd?.toInt() ?: "—"}°"
+                },
+                color = purpleLight,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Spacer(Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = { progressPct / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = purpleLight,
+                trackColor = Color.White.copy(alpha = 0.2f)
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "$progressPct%",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (speedKmh >= 0.5f) String.format("%.1f km/h", speedKmh)
+                    else AppStrings.get(R.string.t_271fda229681),
+                    color = purpleLight,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -751,8 +1546,8 @@ private fun AdvancedSearchPanel(
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                label = { Text("جستجوی زنده قله / مکان…") },
-                placeholder = { Text("دماوند، علم‌کوه، سبلان…") },
+                label = { Text(AppStrings.get(R.string.t_7bade60f2ae4)) },
+                placeholder = { Text(AppStrings.get(R.string.t_00e60130c72c)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -760,7 +1555,7 @@ private fun AdvancedSearchPanel(
                     Row {
                         if (query.isNotEmpty()) {
                             IconButton(onClick = { onQueryChange("") }) {
-                                Icon(Icons.Filled.Clear, "پاک")
+                                Icon(Icons.Filled.Clear, AppStrings.get(R.string.t_2bb0c09d0e79))
                             }
                         }
                         if (isSearching) {
@@ -772,7 +1567,7 @@ private fun AdvancedSearchPanel(
                             )
                         } else {
                             IconButton(onClick = onSearch) {
-                                Icon(Icons.Filled.TravelExplore, "جستجو")
+                                Icon(Icons.Filled.TravelExplore, AppStrings.get(R.string.t_0da0a4d37d3f))
                             }
                         }
                     }
@@ -782,12 +1577,12 @@ private fun AdvancedSearchPanel(
             )
 
             Spacer(Modifier.height(8.dp))
-            Text("فیلتر حداقل ارتفاع", style = MaterialTheme.typography.labelMedium)
+            Text(AppStrings.get(R.string.t_66cae09f526c), style = MaterialTheme.typography.labelMedium)
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(null to "همه", 2000 to "+۲۰۰۰م", 3000 to "+۳۰۰۰م", 4000 to "+۴۰۰۰م")
+                listOf(null to AppStrings.get(R.string.t_fe6418550780), 2000 to AppStrings.get(R.string.t_68198adf8ba2), 3000 to AppStrings.get(R.string.t_3ed6dab50b98), 4000 to AppStrings.get(R.string.t_ce280898c65f))
                     .forEach { (value, label) ->
                         FilterChip(
                             selected = minElevation == value,
@@ -804,8 +1599,8 @@ private fun AdvancedSearchPanel(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("تاریخچه", style = MaterialTheme.typography.labelMedium)
-                    TextButton(onClick = onClearHistory) { Text("پاک کردن") }
+                    Text(AppStrings.get(R.string.t_9daaca3be21a), style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = onClearHistory) { Text(AppStrings.get(R.string.t_ae6ae38057c1)) }
                 }
                 history.take(6).forEach { h ->
                     Text(
@@ -835,11 +1630,11 @@ private fun AdvancedSearchPanel(
                                 Icon(Icons.Filled.Terrain, null, tint = Color(0xFFE65100))
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(peak.name ?: "قله", fontWeight = FontWeight.Medium)
+                                    Text(peak.name ?: AppStrings.get(R.string.t_9817d4b7d49a), fontWeight = FontWeight.Medium)
                                     Row {
                                         if (peak.elevation != null) {
                                             Text(
-                                                "${peak.elevation.toInt()} م",
+                                                "${peak.elevation.toInt()} m",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -864,14 +1659,14 @@ private fun AdvancedSearchPanel(
                 }
                 query.length in 1..1 -> {
                     Text(
-                        "حداقل ۲ حرف وارد کنید…",
+                        AppStrings.get(R.string.t_88968e1fce0a),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                Text("بستن")
+                Text(AppStrings.get(R.string.t_fa882772c9b6))
             }
         }
     }
@@ -904,26 +1699,28 @@ private fun GpsElevationCard(
             Spacer(Modifier.width(8.dp))
             Column {
                 Text(
-                    text = if (altitude != null && altitude > 0) "${altitude.toInt()} متر" else "--- متر",
+                    text = if (altitude != null && altitude > 0) "${altitude.toInt()} m" else AppStrings.get(R.string.t_293b9845a37a),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "ارتفاع ${
-                            when (source) {
-                                "gps" -> "از GPS"
-                                "api" -> "از اینترنت"
-                                else -> "—"
-                            }
-                        }",
+                        text = when (source.lowercase()) {
+                            "gps" -> AppStrings.get(R.string.elev_source_gps)
+                            "fused" -> AppStrings.get(R.string.elev_source_fused)
+                            "network" -> AppStrings.get(R.string.elev_source_network)
+                            "passive", "last" -> AppStrings.get(R.string.elev_source_fallback)
+                            "api" -> AppStrings.get(R.string.elev_source_api)
+                            "baro", "barometer" -> AppStrings.get(R.string.elev_source_baro)
+                            else -> AppStrings.get(R.string.elev_source_unknown)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (hasFix && accuracy > 0) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "±${accuracy.toInt()}م",
+                            "±${accuracy.toInt()} m",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF9E9E9E)
                         )
@@ -958,17 +1755,17 @@ private fun TargetCard(
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "مقصد: ${peak.name ?: "قله"}",
+                    "Target: ${peak.name ?: AppStrings.get(R.string.t_9817d4b7d49a)}",
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFFE65100)
                 )
                 if (peak.elevation != null) {
-                    Text("ارتفاع: ${peak.elevation.toInt()} متر", fontSize = 12.sp)
+                    Text("Elevation: ${peak.elevation.toInt()} m", fontSize = 12.sp)
                     val base = userAltitude ?: 0.0
                     if (base > 0) {
                         val gain = peak.elevation - base
                         Text(
-                            "صعود نسبی: ${gain.toInt()} متر",
+                            "Relative climb: ${gain.toInt()} m",
                             fontSize = 12.sp,
                             color = Color(0xFFE65100)
                         )
@@ -976,28 +1773,28 @@ private fun TargetCard(
                 }
                 if (distanceMeters != null) {
                     Text(
-                        "فاصله: ${GeoUtils.formatDistance(distanceMeters)}" +
+                        "Distance: ${GeoUtils.formatDistance(distanceMeters)}" +
                                 (bearing?.let { " · ${it.toInt()}° ${GeoUtils.cardinalFa(it)}" } ?: ""),
                         fontSize = 12.sp,
                         color = Color(0xFFE65100)
                     )
                     Text(
-                        "زمان: ${GeoUtils.formatDurationMinutes(GeoUtils.walkingMinutes(distanceMeters))}",
+                        "Time: ${GeoUtils.formatDurationMinutes(GeoUtils.walkingMinutes(distanceMeters))}",
                         fontSize = 12.sp
                     )
                 }
                 if (isLoadingRoute) {
-                    Text("در حال مسیریابی…", fontSize = 12.sp, color = Color(0xFFE65100))
+                    Text(AppStrings.get(R.string.t_cd8671aba703), fontSize = 12.sp, color = Color(0xFFE65100))
                 } else if (routeDistance != null && routeDistance > 0) {
                     Text(
-                        "مسیر: ${GeoUtils.formatDistance(routeDistance)}",
+                        "Route: ${GeoUtils.formatDistance(routeDistance)}",
                         fontSize = 12.sp,
                         color = Color(0xFFE65100)
                     )
                 }
             }
             IconButton(onClick = onClear) {
-                Icon(Icons.Filled.Close, "پاک کردن مقصد", tint = Color(0xFFE65100))
+                Icon(Icons.Filled.Close, AppStrings.get(R.string.t_0acf77ae9d7d), tint = Color(0xFFE65100))
             }
         }
     }
@@ -1012,15 +1809,15 @@ private fun TrackingInfoCard(track: Track?) {
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text("🔴 در حال ضبط", color = Color(0xFFE53935), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(AppStrings.get(R.string.t_49caf6a54ec3), color = Color(0xFFE53935), fontWeight = FontWeight.Bold, fontSize = 13.sp)
             if (track != null) {
                 Spacer(Modifier.height(4.dp))
-                Text("مسافت: ${GeoUtils.formatDistance(track.distance)}", fontSize = 12.sp)
-                Text("نقاط: ${track.waypoints.size}", fontSize = 12.sp)
+                Text("Distance: ${GeoUtils.formatDistance(track.distance)}", fontSize = 12.sp)
+                Text("Points: ${track.waypoints.size}", fontSize = 12.sp)
                 if (track.waypoints.isNotEmpty()) {
-                    Text("صعود: ${track.elevationGain.toInt()}م", fontSize = 12.sp)
+                    Text("Ascent: ${track.elevationGain.toInt()} m", fontSize = 12.sp)
                     val cur = track.currentElevation
-                    if (cur > 0) Text("ارتفاع فعلی: ${cur.toInt()} متر", fontSize = 12.sp)
+                    if (cur > 0) Text("Current elev: ${cur.toInt()} m", fontSize = 12.sp)
                 }
             }
         }
@@ -1052,17 +1849,17 @@ private fun TappedElevationCard(
             Icon(Icons.Filled.Place, null, tint = Color(0xFFC2185B))
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("نقطه انتخابی", fontWeight = FontWeight.Bold, color = Color(0xFFC2185B))
+                Text(AppStrings.get(R.string.t_e451da74eff0), fontWeight = FontWeight.Bold, color = Color(0xFFC2185B))
                 if (isLoading) {
-                    Text("در حال دریافت ارتفاع…", fontSize = 12.sp)
+                    Text(AppStrings.get(R.string.t_3670d132e0a0), fontSize = 12.sp)
                 } else {
                     Text(
-                        "ارتفاع: ${if (elevation != null && elevation > 0) "${elevation.toInt()} متر" else "نامشخص"}",
+                        "Elevation: ${if (elevation != null && elevation > 0) "${elevation.toInt()} m" else AppStrings.get(R.string.t_264f61d0e11d)}",
                         fontSize = 12.sp
                     )
                 }
                 Text(
-                    "فاصله: ${GeoUtils.formatDistance(dist)} · سمت: ${bearing.toInt()}°",
+                    "Distance: ${GeoUtils.formatDistance(dist)} · bearing: ${bearing.toInt()}°",
                     fontSize = 12.sp
                 )
                 Text(
@@ -1071,7 +1868,7 @@ private fun TappedElevationCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "بستن") }
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, AppStrings.get(R.string.t_fa882772c9b6)) }
         }
     }
 }
@@ -1107,24 +1904,24 @@ private fun PeakInfoPopup(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = peak.name ?: "قله نامشخص",
+                    text = peak.name ?: AppStrings.get(R.string.t_4c822d5cd003),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, "بستن")
+                    Icon(Icons.Filled.Close, AppStrings.get(R.string.t_fa882772c9b6))
                 }
             }
             Spacer(Modifier.height(4.dp))
             if (peak.elevation != null) {
                 Text(
-                    text = "ارتفاع: ${peak.elevation.toInt()} متر",
+                    text = "Elevation: ${peak.elevation.toInt()} m",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
             } else {
                 Text(
-                    "در حال دریافت ارتفاع…",
+                    AppStrings.get(R.string.t_3670d132e0a0),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1135,14 +1932,14 @@ private fun PeakInfoPopup(
                     Icon(Icons.Filled.Straighten, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "فاصله خط مستقیم: ${GeoUtils.formatDistance(distanceMeters)}" +
+                        "Straight-line: ${GeoUtils.formatDistance(distanceMeters)}" +
                                 (bearing?.let { " · ${it.toInt()}° ${GeoUtils.cardinalFa(it)}" } ?: ""),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.secondary
                     )
                 }
                 val mins = GeoUtils.walkingMinutes(distanceMeters)
-                Text("زمان تقریبی: ${if (mins >= 60) "${mins / 60}س ${mins % 60}د" else "$mins دقیقه"}", fontSize = 12.sp)
+                Text("ETA: ${if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "$mins min"}", fontSize = 12.sp)
             }
             Text(
                 text = "${DecimalFormat("#.####").format(peak.lat)}, ${DecimalFormat("#.####").format(peak.lon)}",
@@ -1154,14 +1951,14 @@ private fun PeakInfoPopup(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("در حال محاسبه مسیر پیمایش…", fontSize = 12.sp)
+                    Text(AppStrings.get(R.string.t_e5e816da6af6), fontSize = 12.sp)
                 }
             } else if (routeDistance != null && routeDistance > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Hiking, null, tint = Color(0xFF3F51B5))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "مسیر پیمایش: ${GeoUtils.formatDistance(routeDistance)}",
+                        "Trail: ${GeoUtils.formatDistance(routeDistance)}",
                         fontSize = 12.sp,
                         color = Color(0xFF3F51B5)
                     )
@@ -1173,7 +1970,7 @@ private fun PeakInfoPopup(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("در حال مسیریابی ماشین…", fontSize = 12.sp, color = Color(0xFF1565C0))
+                    Text(AppStrings.get(R.string.t_5c7fec61a44f), fontSize = 12.sp, color = Color(0xFF1565C0))
                 }
             } else if (driveDistance != null && driveDistance > 0) {
                 Spacer(Modifier.height(4.dp))
@@ -1181,7 +1978,7 @@ private fun PeakInfoPopup(
                     Icon(Icons.Filled.DirectionsCar, null, tint = Color(0xFF1565C0))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "مسیر ماشین تا شروع: ${GeoUtils.formatDistance(driveDistance)}",
+                        "Drive to start: ${GeoUtils.formatDistance(driveDistance)}",
                         fontSize = 12.sp,
                         color = Color(0xFF1565C0)
                     )
@@ -1190,7 +1987,7 @@ private fun PeakInfoPopup(
 
             Spacer(Modifier.height(8.dp))
             Text(
-                "مسیرهای پیمایش (${trails.size})",
+                "Trails (${trails.size})",
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
                 color = Color(0xFF2E7D32)
@@ -1199,11 +1996,11 @@ private fun PeakInfoPopup(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("در حال بارگذاری مسیرها…", fontSize = 12.sp)
+                    Text(AppStrings.get(R.string.t_b86a2e1cf91b), fontSize = 12.sp)
                 }
             } else if (trails.isEmpty()) {
                 Text(
-                    "مسیر پیمایشی در OSM ثبت نشده",
+                    AppStrings.get(R.string.t_9ba2524a02f6),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1222,7 +2019,7 @@ private fun PeakInfoPopup(
                             onClick = { onSelectTrail(trail) },
                             label = {
                                 Text(
-                                    trail.name ?: "مسیر بدون نام",
+                                    trail.name ?: AppStrings.get(R.string.t_c549058bc309),
                                     fontSize = 12.sp
                                 )
                             },
@@ -1244,11 +2041,11 @@ private fun PeakInfoPopup(
             ) {
                 Icon(Icons.Filled.Directions, null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (isTracking) "مسیریابی به این قله" else "شروع مسیر تا این قله")
+                Text(if (isTracking) AppStrings.get(R.string.t_3d288a2a59ce) else AppStrings.get(R.string.t_706cd7424c5b))
             }
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = onViewDetails, modifier = Modifier.fillMaxWidth()) {
-                Text("اطلاعات کامل")
+                Text(AppStrings.get(R.string.t_945fcb629e15))
             }
         }
     }
@@ -1280,7 +2077,7 @@ private fun PeaksSidebar(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "قله‌های نزدیک",
+                    text = AppStrings.get(R.string.t_9d85e3708c98),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -1323,10 +2120,10 @@ private fun PeakListItem(peak: Peak, distanceM: Double, onClick: () -> Unit) {
             Icon(Icons.Filled.Terrain, null, tint = Color(0xFFE65100))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(text = peak.name ?: "قله", fontWeight = FontWeight.Medium)
+                Text(text = peak.name ?: AppStrings.get(R.string.t_9817d4b7d49a), fontWeight = FontWeight.Medium)
                 Text(
                     text = buildString {
-                        if (peak.elevation != null) append("${peak.elevation.toInt()} م · ")
+                        if (peak.elevation != null) append("${peak.elevation.toInt()} m · ")
                         append(GeoUtils.formatDistance(distanceM))
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1337,15 +2134,4 @@ private fun PeakListItem(peak: Peak, distanceM: Double, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun OfflineBanner(text: String, color: Color, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(color.copy(alpha = 0.92f))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text = text, color = Color.White, fontWeight = FontWeight.Bold)
-    }
-}
+

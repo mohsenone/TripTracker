@@ -1,9 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HTTPS-only by default. Cleartext is not permitted for production safety. -->
+<!--
+  Cleartext OFF by default. Allow only known ad partner hosts that still serve HTTP creatives.
+  LAN file-share client uses raw TCP sockets (not HttpURLConnection) so peer IPs work without
+  global cleartext. Debug builds may override via src/debug/res/xml/network_security_config.xml.
+-->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">adivery.com</domain>
+        <domain includeSubdomains="true">adivery.ir</domain>
+        <domain includeSubdomains="true">yektanet.com</domain>
+        <domain includeSubdomains="true">tapsell.ir</domain>
+        <domain includeSubdomains="true">tapsell.com</domain>
+        <domain includeSubdomains="true">mediaad.org</domain>
+        <domain includeSubdomains="true">sabavision.com</domain>
+        <domain includeSubdomains="true">sabaidea.com</domain>
+        <domain includeSubdomains="true">adcolony.com</domain>
+        <domain includeSubdomains="true">unity3d.com</domain>
+        <domain includeSubdomains="true">applovin.com</domain>
+        <domain includeSubdomains="true">chartboost.com</domain>
+        <domain includeSubdomains="true">startappservice.com</domain>
+        <domain includeSubdomains="true">startappexchange.com</domain>
+        <domain includeSubdomains="true">doubleclick.net</domain>
+        <domain includeSubdomains="true">googlesyndication.com</domain>
+        <domain includeSubdomains="true">googleadservices.com</domain>
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+        <!-- PeaksTracker community API (HTTP until TLS is set up on the host) -->
+        <domain includeSubdomains="true">91.107.154.30</domain>
+    </domain-config>
 </network-security-config>

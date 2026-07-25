@@ -42,7 +42,9 @@ object GpxExporter {
         sb.appendLine("    <trkseg>")
         for (wp in track.waypoints) {
             sb.append("      <trkpt lat=\"${wp.lat}\" lon=\"${wp.lon}\">")
-            if (wp.elevation > 0) {
+            // Emit elevation whenever we have a real sample (incl. 0 / below MSL).
+            // Unknown/unset is left as 0.0 with source markers elsewhere; still write ele for GPS/API points.
+            if (wp.source != "gpx_missing_ele") {
                 sb.append("<ele>${"%.1f".format(Locale.US, wp.elevation)}</ele>")
             }
             sb.append("<time>${isoFormat.format(Date(wp.timestamp))}</time>")
@@ -56,38 +58,59 @@ object GpxExporter {
 
     fun fromGpx(gpxContent: String): Track? {
         try {
-            val factory = DocumentBuilderFactory.newInstance()
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                // Harden against XXE from untrusted shared GPX files.
+                isExpandEntityReferences = false
+                isXIncludeAware = false
+                try {
+                    setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                } catch (_: Exception) {
+                }
+                try {
+                    setFeature("http://xml.org/sax/features/external-general-entities", false)
+                    setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                } catch (_: Exception) {
+                }
+            }
             val parser = factory.newDocumentBuilder()
             val inputSource = InputSource(StringReader(gpxContent))
             val doc = parser.parse(inputSource)
             doc.documentElement.normalize()
 
-            val trkptList = doc.getElementsByTagName("trkpt")
             val waypoints = mutableListOf<Waypoint>()
-            var trackName = "مسیر GPX"
+            var trackName = "GPX track"
 
             val nameNodes = doc.getElementsByTagName("name")
             if (nameNodes.length > 0) {
-                trackName = nameNodes.item(0).textContent ?: "مسیر GPX"
+                trackName = nameNodes.item(0).textContent ?: "GPX track"
             }
 
-            for (i in 0 until trkptList.length) {
-                val node = trkptList.item(i)
-                if (node !is Element) continue
-                val lat = node.getAttribute("lat").toDoubleOrNull() ?: continue
-                val lon = node.getAttribute("lon").toDoubleOrNull() ?: continue
-                var elev = 0.0
-                val eleNodes = node.getElementsByTagName("ele")
-                if (eleNodes.length > 0) {
-                    eleNodes.item(0).textContent?.toDoubleOrNull()?.let { elev = it }
+            // Support trkpt, rtept, and wpt (common GPX tracking formats)
+            for (tag in listOf("trkpt", "rtept", "wpt")) {
+                val list = doc.getElementsByTagName(tag)
+                for (i in 0 until list.length) {
+                    val node = list.item(i)
+                    if (node !is Element) continue
+                    val lat = node.getAttribute("lat").toDoubleOrNull() ?: continue
+                    val lon = node.getAttribute("lon").toDoubleOrNull() ?: continue
+                    var elev = 0.0
+                    var elevSource = "gpx_missing_ele"
+                    val eleNodes = node.getElementsByTagName("ele")
+                    if (eleNodes.length > 0) {
+                        eleNodes.item(0).textContent?.toDoubleOrNull()?.let {
+                            elev = it
+                            elevSource = "gpx"
+                        }
+                    }
+                    val timeNodes = node.getElementsByTagName("time")
+                    var timestamp = System.currentTimeMillis()
+                    if (timeNodes.length > 0) {
+                        val timeStr = timeNodes.item(0).textContent
+                        parseIso8601(timeStr)?.let { timestamp = it }
+                    }
+                    waypoints.add(Waypoint(lat, lon, elev, elevSource, timestamp))
                 }
-                val timeNodes = node.getElementsByTagName("time")
-                var timestamp = System.currentTimeMillis()
-                if (timeNodes.length > 0) {
-                    val timeStr = timeNodes.item(0).textContent
-                    parseIso8601(timeStr)?.let { timestamp = it }
-                }
-                waypoints.add(Waypoint(lat, lon, elev, "gpx", timestamp))
+                if (waypoints.isNotEmpty()) break
             }
 
             if (waypoints.isEmpty()) return null
@@ -96,7 +119,7 @@ object GpxExporter {
                 name = trackName,
                 waypoints = waypoints,
                 startTime = waypoints.first().timestamp,
-                endTime = System.currentTimeMillis()
+                endTime = waypoints.last().timestamp
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -121,11 +144,13 @@ object GpxExporter {
         }
     }
 
-    private fun escapeXml(s: String): String {
-        return s.replace("&", "&")
-            .replace("<", "<")
-            .replace(">", ">")
-            .replace("\"", "\"")
+    /** Escape text for inclusion inside XML element bodies / attributes. */
+    fun escapeXml(s: String): String {
+        // Order matters: amp first so we don't re-escape entity prefixes.
+        return s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
             .replace("'", "&apos;")
     }
 }

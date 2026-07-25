@@ -1,5 +1,7 @@
 package com.peaks.tracker.data.util
 
+import com.peaks.tracker.R
+import com.peaks.tracker.ui.i18n.AppStrings
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -44,18 +46,24 @@ object GeoUtils {
         return d
     }
 
-    /** Format meters as human-readable distance (fa-friendly). */
+    /** Format meters as human-readable distance (localized units). */
     fun formatDistance(meters: Double): String = when {
-        meters < 1000 -> "${meters.toInt()} م"
-        else -> String.format("%.1f کم", meters / 1000.0)
+        meters < 1000 -> "${meters.toInt()} ${AppStrings.get(R.string.unit_m)}"
+        else -> String.format(
+            "%.1f %s",
+            meters / 1000.0,
+            AppStrings.get(R.string.unit_km)
+        )
     }
 
-    /** Format duration minutes as human-readable Persian string. */
+    /** Format duration minutes as human-readable localized string. */
     fun formatDurationMinutes(mins: Int): String {
-        if (mins < 60) return "$mins دقیقه"
+        val minU = AppStrings.get(R.string.unit_min)
+        val hU = AppStrings.get(R.string.unit_h)
+        if (mins < 60) return "$mins $minU"
         val h = mins / 60
         val m = mins % 60
-        return if (m == 0) "${h}س" else "${h}س ${m}د"
+        return if (m == 0) "$h$hU" else "$h$hU $m$minU"
     }
 
     /** Estimated walking time in minutes given distance and speed km/h. */
@@ -90,17 +98,17 @@ object GeoUtils {
     fun formatPace(minPerKm: Double): String {
         val m = floor(minPerKm).toInt()
         val s = ((minPerKm - m) * 60).toInt().coerceIn(0, 59)
-        return String.format("%d:%02d /کم", m, s)
+        return String.format("%d:%02d %s", m, s, AppStrings.get(R.string.unit_pace_per_km))
     }
 
-    /** Cardinal direction label for a bearing (Persian). */
+    /** Cardinal direction label for a bearing (localized). */
     fun cardinalFa(bearing: Double): String {
         val dirs = listOf(
-            "شمال", "شمال‌شرق", "شرق", "جنوب‌شرق",
-            "جنوب", "جنوب‌غرب", "غرب", "شمال‌غرب"
+            R.string.cardinal_n, R.string.cardinal_ne, R.string.cardinal_e, R.string.cardinal_se,
+            R.string.cardinal_s, R.string.cardinal_sw, R.string.cardinal_w, R.string.cardinal_nw
         )
         val idx = ((bearing + 22.5) / 45.0).toInt() % 8
-        return dirs[idx]
+        return AppStrings.get(dirs[idx])
     }
 
     /** Decimal degrees → degrees° minutes′ seconds″ */

@@ -1,14 +1,17 @@
 package com.peaks.tracker.di
 
 import android.content.Context
-import android.util.LruCache
 import com.peaks.tracker.data.location.LocationService
 import com.peaks.tracker.data.map.OfflineMapManager
 import com.peaks.tracker.data.network.NetworkMonitor
+import com.peaks.tracker.data.repository.CommunityRepository
 import com.peaks.tracker.data.repository.PeakRepository
 import com.peaks.tracker.data.repository.TrackRepository
 import com.peaks.tracker.data.sensors.CompassSensor
 import com.peaks.tracker.data.util.PrefsManager
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import org.osmdroid.views.MapView
 import java.lang.ref.WeakReference
 
@@ -20,14 +23,28 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     val prefs: PrefsManager by lazy { PrefsManager(appContext) }
-    val peakRepository: PeakRepository by lazy { PeakRepository(appContext) }
     val trackRepository: TrackRepository by lazy { TrackRepository(appContext) }
+    val peakRepository: PeakRepository by lazy { PeakRepository(appContext) }
+    val communityRepository: CommunityRepository by lazy {
+        CommunityRepository(appContext, prefs)
+    }
     val locationService: LocationService by lazy { LocationService(appContext) }
     val networkMonitor: NetworkMonitor by lazy { NetworkMonitor(appContext) }
     val offlineMapManager: OfflineMapManager by lazy {
         OfflineMapManager(appContext, networkMonitor)
     }
     val compassSensor: CompassSensor by lazy { CompassSensor(appContext) }
+
+    /**
+     * Emitted when the tracking FGS notification "Stop" finalizes a recording
+     * outside of [com.peaks.tracker.ui.map.MapViewModel] (so UI can clear isTracking).
+     */
+    private val _trackingStopped = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val trackingStopped: SharedFlow<Unit> = _trackingStopped.asSharedFlow()
+
+    fun notifyTrackingStopped() {
+        _trackingStopped.tryEmit(Unit)
+    }
 
     // WeakReference to MapView for access from other screens (e.g., OfflineMapsPage)
     private var _mapViewRef: WeakReference<MapView>? = null

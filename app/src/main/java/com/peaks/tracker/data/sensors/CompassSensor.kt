@@ -53,16 +53,18 @@ class CompassSensor(context: Context) {
             var lastAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
 
             fun emitAzimuth(raw: Float) {
-                // Low-pass / circular smoothing to reduce jitter.
+                // Light circular low-pass: responsive (tracks hand turns quickly)
+                // while still damping single-sample magnetometer noise.
                 val smoothed = if (lastAzimuth.isNaN()) {
                     raw
                 } else {
                     var delta = raw - lastAzimuth
                     while (delta > 180f) delta -= 360f
                     while (delta < -180f) delta += 360f
-                    ((lastAzimuth + delta * 0.18f) + 360f) % 360f
+                    // 0.45 ≈ snappy; previous 0.18 felt laggy vs the on-screen rose.
+                    ((lastAzimuth + delta * 0.45f) + 360f) % 360f
                 }
-                if (lastAzimuth.isNaN() || abs(smoothed - lastAzimuth) > 0.4f) {
+                if (lastAzimuth.isNaN() || abs(smoothed - lastAzimuth) > 0.25f) {
                     lastAzimuth = smoothed
                     trySend(
                         CompassReading(
@@ -115,6 +117,6 @@ class CompassSensor(context: Context) {
 
             awaitClose { sensorManager.unregisterListener(listener) }
         }.distinctUntilChanged { a, b ->
-            abs(a.azimuthDegrees - b.azimuthDegrees) < 0.5f && a.accuracy == b.accuracy
+            abs(a.azimuthDegrees - b.azimuthDegrees) < 0.25f && a.accuracy == b.accuracy
         }
 }

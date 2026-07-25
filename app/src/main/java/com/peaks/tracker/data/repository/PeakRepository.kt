@@ -36,6 +36,8 @@ class PeakRepository(context: Context) {
     }
 
     private fun <T> putToCache(key: String, value: T, ttlMinutes: Int = 5) {
+        // Never cache null — `value as Any` NPE on null elevation results.
+        if (value == null) return
         val expiry = System.currentTimeMillis() + ttlMinutes * 60 * 1000L
         memoryCache[key] = CacheEntry(value as Any, expiry)
     }
@@ -120,7 +122,8 @@ class PeakRepository(context: Context) {
         }
 
     /**
-     * Advanced live search with cache + more Overpass servers for trails later.
+     * Live search with permanent disk cache (v2.4).
+     * Results for a query are saved and returned offline on next search without network.
      */
     suspend fun liveSearch(
         query: String,
@@ -131,23 +134,82 @@ class PeakRepository(context: Context) {
         val q = query.trim()
         if (q.length < 2) return@withContext emptyList()
 
-        val key = liveSearchKey(q, lat, lon)
-        getFromCache<List<SearchResult>>(key)?.let { return@withContext it }
+        val diskKey = "live_search_disk:${q.lowercase(Locale.ROOT).take(48)}"
+        val memKey = liveSearchKey(q, lat, lon)
+
+        getFromCache<List<SearchResult>>(memKey)?.let { return@withContext it }
+
+        // Disk is offline / network-failure fallback only — never short-circuit a successful
+        // online refresh. Distances are always re-ranked for the caller's lat/lon.
+        val diskHit = loadSearchResultsDisk(diskKey)
 
         try {
-            val viewbox = if (preferNearby) viewboxAround(lat, lon, 120.0) else null
-            val remote = ApiClients.nominatimApi.liveSearch(
-                q = q, limit = 20, viewbox = viewbox, bounded = 0
-            )
-            val peakBiased = try {
-                ApiClients.nominatimApi.searchByName(q = "$q peak", limit = 10)
-            } catch (_: Exception) { emptyList() }
+            val results = mutableListOf<Peak>()
 
-            val merged = (remote + peakBiased)
-                .mapNotNull { it.toPeak() }
-                .distinctBy { it.id to (it.name ?: "") }
+            // 1) Map.ir search (Persian / Iran — primary) when API key is configured
+            if (com.peaks.tracker.data.map.MapIrConfig.isConfigured) {
+                try {
+                    val mapIr = ApiClients.mapIrApi.search(text = q)
+                    results += mapIr.value.orEmpty().mapNotNull { it.toPeak() }
+                } catch (_: Exception) {
+                }
+                if (results.size < 5) {
+                    try {
+                        val ac = ApiClients.mapIrApi.autocomplete(text = q)
+                        results += ac.value.orEmpty().mapNotNull { it.toPeak() }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
 
-            val results = merged.map { peak ->
+            // 2) Free-text Nominatim (Iran bias) — fill / international fallback
+            try {
+                results += ApiClients.nominatimApi.liveSearch(
+                    q = q,
+                    limit = 25,
+                    viewbox = if (preferNearby) viewboxAround(lat, lon, 400.0) else null,
+                    bounded = 0,
+                    countrycodes = "ir",
+                    namedetails = 1
+                ).mapNotNull { it.toPeak() }
+            } catch (_: Exception) {
+            }
+
+            // 3) Worldwide free-text if still thin
+            if (results.size < 3) {
+                try {
+                    results += ApiClients.nominatimApi.liveSearch(
+                        q = q,
+                        limit = 20,
+                        bounded = 0,
+                        countrycodes = null,
+                        namedetails = 1
+                    ).mapNotNull { it.toPeak() }
+                } catch (_: Exception) {
+                }
+            }
+
+            // 4) One peak-biased Nominatim query only when still thin
+            if (results.size < 4) {
+                val suffix = if (q.any { it in '\u0600'..'\u06FF' }) "قله" else "peak"
+                try {
+                    results += ApiClients.nominatimApi.searchByName(
+                        q = "$q $suffix",
+                        limit = 12
+                    ).mapNotNull { it.toPeak() }
+                } catch (_: Exception) {
+                }
+            }
+
+            // 5) Overpass natural=peak name match (works well for Persian peak names)
+            if (results.size < 3) {
+                results += searchPeaksViaOverpass(q)
+            }
+
+            val merged = results
+                .distinctBy { "${it.id}|${it.name?.lowercase(Locale.ROOT)}|${"%.4f".format(it.lat)}|${"%.4f".format(it.lon)}" }
+
+            val searchResults = merged.map { peak ->
                 SearchResult(
                     peak = peak,
                     distanceMeters = GeoUtils.haversineMeters(lat, lon, peak.lat, peak.lon)
@@ -157,11 +219,97 @@ class PeakRepository(context: Context) {
                     .thenBy { it.peak.name ?: "" }
             )
 
-            putToCache(key, results, ttlMinutes = 3)
-            results
-        } catch (_: Exception) {
+            if (searchResults.isNotEmpty()) {
+                putToCache(memKey, searchResults, ttlMinutes = 60)
+                saveSearchResultsDisk(diskKey, searchResults)
+                return@withContext searchResults
+            }
+            // Network returned nothing useful — fall back to re-ranked disk if any.
+            diskHit?.let { return@withContext reRankSearchResults(it, lat, lon) }
             emptyList()
+        } catch (_: Exception) {
+            diskHit?.let { return@withContext reRankSearchResults(it, lat, lon) }
+                ?: loadSearchResultsDisk(diskKey)?.let { reRankSearchResults(it, lat, lon) }
+                ?: emptyList()
         }
+    }
+
+    private fun reRankSearchResults(
+        results: List<SearchResult>,
+        lat: Double,
+        lon: Double
+    ): List<SearchResult> {
+        return results.map { sr ->
+            sr.copy(
+                distanceMeters = GeoUtils.haversineMeters(lat, lon, sr.peak.lat, sr.peak.lon)
+            )
+        }.sortedWith(
+            compareBy<SearchResult> { it.distanceMeters ?: Double.MAX_VALUE }
+                .thenBy { it.peak.name ?: "" }
+        )
+    }
+
+    private fun saveSearchResultsDisk(key: String, results: List<SearchResult>) {
+        try {
+            prefs.edit()
+                .putString(key, gson.toJson(results))
+                .putLong("${key}_ts", System.currentTimeMillis())
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadSearchResultsDisk(key: String): List<SearchResult>? {
+        return try {
+            val json = prefs.getString(key, null) ?: return null
+            val type = object : TypeToken<List<SearchResult>>() {}.type
+            gson.fromJson<List<SearchResult>>(json, type)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Overpass fallback for peak name search (Persian-friendly). */
+    private suspend fun searchPeaksViaOverpass(query: String): List<Peak> {
+        val escaped = query.replace("\"", "").replace("\\", "").take(40)
+        if (escaped.length < 2) return emptyList()
+        // Iran bbox (south,west,north,east)
+        val q = "[out:json][timeout:25];" +
+            "(node[\"natural\"=\"peak\"][\"name\"~\"$escaped\",i](25.0,44.0,40.0,64.0);" +
+            "node[\"natural\"=\"peak\"][\"name:fa\"~\"$escaped\",i](25.0,44.0,40.0,64.0);" +
+            "node[\"natural\"=\"volcano\"][\"name\"~\"$escaped\",i](25.0,44.0,40.0,64.0););" +
+            "out body 30;"
+
+        val servers = listOf(
+            "https://overpass-api.de/api/",
+            "https://overpass.kumi.systems/api/",
+            "https://lz4.overpass-api.de/api/"
+        )
+        for (base in servers) {
+            try {
+                val resp = ApiClients.overpassApi.queryWithBase(base + "interpreter", q)
+                val peaks = resp.elements.orEmpty().mapNotNull { el ->
+                    val tags = el.tags ?: return@mapNotNull null
+                    val latD = el.lat ?: el.geometry?.firstOrNull()?.lat ?: return@mapNotNull null
+                    val lonD = el.lon ?: el.geometry?.firstOrNull()?.lon ?: return@mapNotNull null
+                    val name = tags["name:fa"] ?: tags["name"] ?: return@mapNotNull null
+                    Peak(
+                        id = el.id ?: name.hashCode().toLong(),
+                        name = name,
+                        lat = latD,
+                        lon = lonD,
+                        elevation = tags["ele"]?.toDoubleOrNull(),
+                        type = "peak",
+                        wikipedia = tags["wikipedia"],
+                        wikidata = tags["wikidata"]
+                    )
+                }
+                if (peaks.isNotEmpty()) return peaks
+            } catch (_: Exception) {
+                continue
+            }
+        }
+        return emptyList()
     }
 
     suspend fun getRoute(
@@ -172,8 +320,29 @@ class PeakRepository(context: Context) {
         val key = routeKey(profile, startLat, startLon, endLat, endLon)
         getFromCache<List<GeoPoint2>>(key)?.let { return@withContext it }
 
+        val coords = "$startLon,$startLat;$endLon,$endLat"
+
+        // 1) Map.ir routing (Iran road network)
         try {
-            val coords = "$startLon,$startLat;$endLon,$endLat"
+            val mapProfile = ApiClients.mapIrProfile(profile)
+            val resp = ApiClients.mapIrApi.getRoute(mapProfile, coords)
+            if (resp.code.equals("Ok", ignoreCase = true) && resp.routes?.isNotEmpty() == true) {
+                val geom = resp.routes[0].geometry?.coordinates
+                if (geom != null) {
+                    val route = geom.mapNotNull { pair ->
+                        if (pair.size >= 2) GeoPoint2(pair[1], pair[0]) else null
+                    }
+                    if (route.isNotEmpty()) {
+                        putToCache(key, route, ttlMinutes = 10)
+                        return@withContext route
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        // 2) Public OSRM fallback
+        try {
             val resp = ApiClients.osrmApi.getRoute(profile, coords)
             if (resp.code == "Ok" && resp.routes?.isNotEmpty() == true) {
                 val geom = resp.routes[0].geometry?.coordinates ?: return@withContext null
@@ -257,17 +426,30 @@ class PeakRepository(context: Context) {
         endLat: Double, endLon: Double
     ): List<GeoPoint2>? = getRouteWithOfflineCache("driving", startLat, startLon, endLat, endLon)
 
+    /**
+     * Load hiking trails near a peak.
+     * v2.4: permanently save trails to disk after first successful fetch;
+     * next open shows them immediately without network.
+     */
     suspend fun getTrails(lat: Double, lon: Double, radiusMeters: Double = 8000.0): List<Trail> =
         withContext(Dispatchers.IO) {
             val key = "trails:${locationKey(lat, lon)}:${radiusMeters.toInt()}"
+            val diskKey = "trails_disk:${locationKey(lat, lon, 3)}"
+
             getFromCache<List<Trail>>(key)?.let { return@withContext it }
 
+            // Permanent disk — no network check required
+            loadTrailsDisk(diskKey)?.let { disk ->
+                putToCache(key, disk, ttlMinutes = 120)
+                return@withContext disk
+            }
+
             val q = "[out:json][timeout:30];" +
-                    "(way[\"route\"=\"hiking\"](around:$radiusMeters,$lat,$lon);" +
+                    "(relation[\"route\"=\"hiking\"](around:$radiusMeters,$lat,$lon);" +
+                    "way[\"route\"=\"hiking\"](around:$radiusMeters,$lat,$lon);" +
                     "way[\"highway\"~\"^(path|footway|track|bridleway)$\"](around:$radiusMeters,$lat,$lon););" +
                     "out geom;"
 
-            // More reliable public Overpass servers (added 2 extra)
             val servers = listOf(
                 "https://overpass-api.de/api/",
                 "https://overpass.kumi.systems/api/",
@@ -297,7 +479,8 @@ class PeakRepository(context: Context) {
                         )
                     }
                     if (trails.isNotEmpty()) {
-                        putToCache(key, trails, ttlMinutes = 8)
+                        putToCache(key, trails, ttlMinutes = 120)
+                        saveTrailsDisk(diskKey, trails)
                         return@withContext trails
                     }
                 } catch (_: Exception) {
@@ -306,6 +489,23 @@ class PeakRepository(context: Context) {
             }
             emptyList()
         }
+
+    private fun saveTrailsDisk(key: String, trails: List<Trail>) {
+        try {
+            prefs.edit().putString(key, gson.toJson(trails)).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadTrailsDisk(key: String): List<Trail>? {
+        return try {
+            val json = prefs.getString(key, null) ?: return null
+            val type = object : TypeToken<List<Trail>>() {}.type
+            gson.fromJson<List<Trail>>(json, type)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     suspend fun getElevation(lat: Double, lon: Double): Double? = withContext(Dispatchers.IO) {
         val key = "elev:${locationKey(lat, lon, 4)}"

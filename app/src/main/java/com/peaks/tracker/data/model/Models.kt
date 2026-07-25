@@ -37,7 +37,7 @@ data class Waypoint(
 
 data class Track(
     val id: String = UUID.randomUUID().toString(),
-    val name: String = "مسیر",
+    val name: String = "Route",
     val peakName: String? = null,
     val waypoints: List<Waypoint> = emptyList(),
     val startTime: Long = System.currentTimeMillis(),
@@ -67,12 +67,12 @@ data class Track(
             if (waypoints.size < 2) return 0.0
             var gain = 0.0
             for (i in 1 until waypoints.size) {
-                val prev = waypoints[i - 1].elevation
-                val cur = waypoints[i].elevation
-                if (prev > 0 && cur > 0) {
-                    val diff = cur - prev
-                    if (diff > 2.0) gain += diff
-                }
+                val prevWp = waypoints[i - 1]
+                val curWp = waypoints[i]
+                // Count any known elev samples (incl. ≤0 MSL); skip only points with no elev data.
+                if (prevWp.source == "gpx_missing_ele" || curWp.source == "gpx_missing_ele") continue
+                val diff = curWp.elevation - prevWp.elevation
+                if (diff > 2.0) gain += diff
             }
             return gain
         }
@@ -82,12 +82,11 @@ data class Track(
             if (waypoints.size < 2) return 0.0
             var loss = 0.0
             for (i in 1 until waypoints.size) {
-                val prev = waypoints[i - 1].elevation
-                val cur = waypoints[i].elevation
-                if (prev > 0 && cur > 0) {
-                    val diff = prev - cur
-                    if (diff > 2.0) loss += diff
-                }
+                val prevWp = waypoints[i - 1]
+                val curWp = waypoints[i]
+                if (prevWp.source == "gpx_missing_ele" || curWp.source == "gpx_missing_ele") continue
+                val diff = prevWp.elevation - curWp.elevation
+                if (diff > 2.0) loss += diff
             }
             return loss
         }

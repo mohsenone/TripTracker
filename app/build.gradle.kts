@@ -11,8 +11,56 @@ android {
         applicationId = "com.peaks.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.3"
+        versionCode = 50
+        versionName = "2.10.9"
+
+        // Map.ir API key: never hardcode in source. Provide via:
+        //   export MAPIR_API_KEY=...   OR  local.properties MAPIR_API_KEY=...  OR  -PMAPIR_API_KEY=...
+        val mapIrFromEnv = System.getenv("MAPIR_API_KEY")?.trim().orEmpty()
+        val mapIrFromProp = (project.findProperty("MAPIR_API_KEY") as String?)?.trim().orEmpty()
+        val mapIrFromLocal = run {
+            val f = rootProject.file("local.properties")
+            if (!f.exists()) return@run ""
+            f.readLines()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("MAPIR_API_KEY=") }
+                ?.substringAfter("=")
+                ?.trim()
+                ?.trim('"')
+                .orEmpty()
+        }
+        val mapIrKey = listOf(mapIrFromEnv, mapIrFromProp, mapIrFromLocal)
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "MAPIR_API_KEY", "\"$mapIrKey\"")
+
+        // Community trails API (Wikiloc-style). Override via env / local.properties / -PPEAKS_API_BASE_URL=
+        val peaksApiFromEnv = System.getenv("PEAKS_API_BASE_URL")?.trim().orEmpty()
+        val peaksApiFromProp = (project.findProperty("PEAKS_API_BASE_URL") as String?)?.trim().orEmpty()
+        val peaksApiFromLocal = run {
+            val f = rootProject.file("local.properties")
+            if (!f.exists()) return@run ""
+            f.readLines()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("PEAKS_API_BASE_URL=") }
+                ?.substringAfter("=")
+                ?.trim()
+                ?.trim('"')
+                .orEmpty()
+        }
+        // Dedicated community host (Caddy + Let's Encrypt).
+        // Override via env / local.properties for local IP testing:
+        //   PEAKS_API_BASE_URL=http://91.107.154.30:8787/
+        val peaksApi = listOf(peaksApiFromEnv, peaksApiFromProp, peaksApiFromLocal)
+            .firstOrNull { it.isNotEmpty() }
+            ?: "https://peaks.doona.online/"
+        val peaksApiEsc = peaksApi
+            .let { if (it.endsWith("/")) it else "$it/" }
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "PEAKS_API_BASE_URL", "\"$peaksApiEsc\"")
     }
 
     buildFeatures {
@@ -26,37 +74,54 @@ android {
 
     signingConfigs {
         create("release") {
-            // Prefer project keystore; fall back to Android debug keystore so assembleRelease always signs.
-            // Override via env: PEAKS_STORE_FILE, PEAKS_STORE_PASSWORD, PEAKS_KEY_ALIAS, PEAKS_KEY_PASSWORD
+            // Signing secrets MUST come from env (or debug keystore). Never hardcode release passwords.
+            // PEAKS_STORE_FILE, PEAKS_STORE_PASSWORD, PEAKS_KEY_ALIAS, PEAKS_KEY_PASSWORD
             val projectStore = rootProject.file("keystore/peaks-release.jks")
-            val envStore = System.getenv("PEAKS_STORE_FILE")
+            val envStorePath = System.getenv("PEAKS_STORE_FILE")
+            val envPass = System.getenv("PEAKS_STORE_PASSWORD")
+            val envAlias = System.getenv("PEAKS_KEY_ALIAS")
+            val envKeyPass = System.getenv("PEAKS_KEY_PASSWORD")
             val debugStore = file("${System.getProperty("user.home")}/.android/debug.keystore")
-            val resolved = when {
-                envStore != null && file(envStore).exists() -> file(envStore)
-                projectStore.exists() -> projectStore
-                debugStore.exists() -> debugStore
-                else -> projectStore
+
+            val envStoreFile = envStorePath?.let { file(it) }?.takeIf { it.exists() }
+            val hasReleaseSecrets = !envPass.isNullOrBlank()
+            val releaseCandidate = when {
+                envStoreFile != null -> envStoreFile
+                projectStore.exists() && hasReleaseSecrets -> projectStore
+                else -> null
             }
-            storeFile = resolved
-            val usingDebug = resolved.absolutePath.endsWith("debug.keystore")
-            storePassword = System.getenv("PEAKS_STORE_PASSWORD")
-                ?: if (usingDebug) "android" else "peaks-tracker-release"
-            keyAlias = System.getenv("PEAKS_KEY_ALIAS")
-                ?: if (usingDebug) "androiddebugkey" else "peaks"
-            keyPassword = System.getenv("PEAKS_KEY_PASSWORD")
-                ?: if (usingDebug) "android" else "peaks-tracker-release"
+
+            if (releaseCandidate != null && hasReleaseSecrets) {
+                storeFile = releaseCandidate
+                storePassword = envPass
+                keyAlias = envAlias?.takeIf { it.isNotBlank() } ?: "peaks"
+                keyPassword = envKeyPass?.takeIf { it.isNotBlank() } ?: envPass
+            } else {
+                // Safe fallback: debug keystore only (no release password in tree).
+                storeFile = if (debugStore.exists()) debugStore else projectStore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                logger.warn(
+                    "PeaksTracker signing: release secrets not set (PEAKS_STORE_PASSWORD). " +
+                        "Using debug keystore. Set env vars for production signing."
+                )
+            }
         }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            // Same applicationId so sideloaded builds update the store/prod install.
+            signingConfig = signingConfigs.getByName("release")
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Opt-in R8 on strong hosts: ./gradlew assembleRelease -PpeaksMinify=true
+            val enableMinify = (project.findProperty("peaksMinify") as String?)
+                ?.equals("true", ignoreCase = true) == true
+            isMinifyEnabled = enableMinify
+            isShrinkResources = enableMinify
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -107,10 +172,32 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
+    // Encrypted JWT storage for community auth
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // Community trail photos
+    implementation("io.coil-kt:coil-compose:2.5.0")
+
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
     // Lifecycle
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("androidx.lifecycle:lifecycle-process:2.7.0")
+
+    // Adivery ads (Iranian ad network) — https://docs.adivery.com/android
+    // 4.6.9 keeps API compatible with Banner/configure and avoids kotlin-stdlib 2.1
+    // (4.9.0 pulls Kotlin 2.1 metadata that compiler 1.9.23 cannot read).
+    implementation("com.adivery:sdk:4.6.9")
+
+    // CameraX — magnifier, night cam, heart-rate PPG (phase 2 tools)
+    val cameraX = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraX")
+    implementation("androidx.camera:camera-camera2:$cameraX")
+    implementation("androidx.camera:camera-lifecycle:$cameraX")
+    implementation("androidx.camera:camera-view:$cameraX")
+
+    // JVM unit tests (Phase 1 baseline — GeoUtils, GpxExporter, pure logic)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:1.9.23")
 }

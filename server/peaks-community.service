@@ -1,0 +1,16 @@
+[Unit]
+Description=PeaksTracker Community Trails API
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/peaks-tracker/server
+Environment=PEAKS_HOST=0.0.0.0
+Environment=PEAKS_PORT=8787
+Environment=PEAKS_DATA_DIR=/root/peaks-tracker/server/data
+ExecStart=/root/peaks-tracker/server/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8787 --proxy-headers
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

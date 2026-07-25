@@ -37,3 +37,16 @@
 # Kotlin
 -dontwarn kotlin.**
 -keepclassmembers class **$WhenMappings { <fields>; }
+
+# Adivery SDK + optional mediation partners (not all on classpath)
+-keep class com.adivery.sdk.** { *; }
+-dontwarn com.adivery.data.**
+-dontwarn com.google.android.gms.ads.**
+-dontwarn com.google.android.gms.internal.ads.**
+-dontwarn com.mbridge.msdk.**
+-dontwarn com.unity3d.ads.**
+-dontwarn com.chartboost.sdk.**
+-dontwarn com.ironsource.mediationsdk.**
+-dontwarn com.startapp.sdk.**
+-dontwarn com.huawei.hms.ads.identifier.**
+-dontwarn linc.com.amplituda.**

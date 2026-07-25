@@ -1,6 +1,8 @@
 package com.peaks.tracker.ui.tools
+import com.peaks.tracker.ui.i18n.AppStrings
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,9 +37,13 @@ import com.peaks.tracker.data.sensors.FlashMode
 import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.data.util.PrefsManager
 import com.peaks.tracker.data.util.SunCalculator
+import com.peaks.tracker.ui.theme.ColorPalette
 import com.peaks.tracker.ui.theme.CompassRose
 import com.peaks.tracker.ui.theme.EmergencyRed
 import com.peaks.tracker.ui.theme.ThemeMode
+import com.peaks.tracker.data.util.AppLanguage
+import com.peaks.tracker.R
+import androidx.compose.ui.res.stringResource
 import kotlin.math.cos
 import kotlin.math.sin
 import android.content.Context
@@ -45,7 +51,13 @@ import java.io.File
 
 enum class ToolPage {
     HUB, COMPASS, FLASHLIGHT, SOS, DISTANCE, ALTIMETER,
-    CONVERTER, SUN, CHECKLIST, PACE, SETTINGS, OFFLINE_MAPS
+    CONVERTER, SUN, CHECKLIST, PACE, SETTINGS, OFFLINE_MAPS,
+    // Phase 1 outdoor suite
+    SPEEDOMETER, LEVELER, MY_PIN, AIR_PRESSURE, SIGNAL, METAL_DETECTOR, STEPS,
+    // Phase 2 — camera / sound / light
+    MAGNIFIER, NIGHT_CAM, SOUND_METER, HEART_RATE, SCREEN_TORCH,
+    // Phase 3 — LAN (no internet)
+    WALKIE_TALKIE, FILE_TRANSFER, LAN_INFO
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,11 +66,59 @@ fun ToolsScreen(
     onBack: () -> Unit,
     themeMode: ThemeMode,
     onThemeChange: (ThemeMode) -> Unit,
+    colorPalette: ColorPalette = ColorPalette.FOREST,
+    onColorPaletteChange: (ColorPalette) -> Unit = {},
+    language: AppLanguage = AppLanguage.ENGLISH,
+    onLanguageChange: (AppLanguage) -> Unit = {},
+    widgetMyLocation: Boolean = false,
+    widgetCompass: Boolean = false,
+    widgetAltitude: Boolean = false,
+    widgetSpeed: Boolean = false,
+    widgetCorner: String = "bottom_end",
+    onWidgetMyLocation: (Boolean) -> Unit = {},
+    onWidgetCompass: (Boolean) -> Unit = {},
+    onWidgetAltitude: (Boolean) -> Unit = {},
+    onWidgetSpeed: (Boolean) -> Unit = {},
+    onWidgetCorner: (String) -> Unit = {},
+    onRestartTour: () -> Unit = {},
+    /** Open directly on a sub-page (e.g. offline maps from map hamburger). */
+    initialPage: ToolPage = ToolPage.HUB,
     viewModel: ToolsViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var page by remember { mutableStateOf(ToolPage.HUB) }
+    var page by remember { mutableStateOf(initialPage) }
+    // Where OFFLINE_MAPS was opened from (hub or settings) so back is correct.
+    var offlineMapsReturnTo by remember {
+        mutableStateOf(if (initialPage == ToolPage.OFFLINE_MAPS) ToolPage.HUB else ToolPage.HUB)
+    }
     val context = LocalContext.current
+
+    fun openPage(target: ToolPage) {
+        if (target == ToolPage.OFFLINE_MAPS) {
+            offlineMapsReturnTo = page
+        }
+        page = target
+    }
+
+    fun navigateUp() {
+        when (page) {
+            ToolPage.HUB -> onBack()
+            ToolPage.OFFLINE_MAPS -> {
+                // If we were opened directly on offline maps, leave tools entirely.
+                if (initialPage == ToolPage.OFFLINE_MAPS && offlineMapsReturnTo == ToolPage.HUB) {
+                    onBack()
+                } else {
+                    page = offlineMapsReturnTo
+                }
+            }
+            else -> page = ToolPage.HUB
+        }
+    }
+
+    // System back must stay inside Tools (do not pop straight to map from offline page).
+    BackHandler(enabled = true) {
+        navigateUp()
+    }
 
     Scaffold(
         topBar = {
@@ -66,26 +126,39 @@ fun ToolsScreen(
                 title = {
                     Text(
                         when (page) {
-                            ToolPage.HUB -> "ابزارهای کوهنوردی"
-                            ToolPage.COMPASS -> "قطب‌نما"
-                            ToolPage.FLASHLIGHT -> "چراغ‌قوه"
-                            ToolPage.SOS -> "اضطراری SOS"
-                            ToolPage.DISTANCE -> "تخمین مسافت"
-                            ToolPage.ALTIMETER -> "ارتفاع‌سنج"
-                            ToolPage.CONVERTER -> "تبدیل واحد"
-                            ToolPage.SUN -> "طلوع و غروب"
-                            ToolPage.CHECKLIST -> "چک‌لیست سفر"
-                            ToolPage.PACE -> "ماشین‌حساب pace"
-                            ToolPage.SETTINGS -> "تنظیمات"
-                            ToolPage.OFFLINE_MAPS -> "نقشه‌های آفلاین"
+                            ToolPage.HUB -> AppStrings.get(R.string.t_e898e1762306)
+                            ToolPage.COMPASS -> AppStrings.get(R.string.t_0674b23b4caa)
+                            ToolPage.FLASHLIGHT -> AppStrings.get(R.string.t_affcd9e8e03a)
+                            ToolPage.SOS -> AppStrings.get(R.string.t_a4b63ccd5ca1)
+                            ToolPage.DISTANCE -> AppStrings.get(R.string.t_3256d3f1d2c4)
+                            ToolPage.ALTIMETER -> AppStrings.get(R.string.t_8ece16e7b34a)
+                            ToolPage.CONVERTER -> AppStrings.get(R.string.t_65e684a8ae47)
+                            ToolPage.SUN -> AppStrings.get(R.string.t_a8154349e438)
+                            ToolPage.CHECKLIST -> AppStrings.get(R.string.t_fdef6a2cdcbd)
+                            ToolPage.PACE -> AppStrings.get(R.string.t_73c9092d8aa8)
+                            ToolPage.SETTINGS -> AppStrings.get(R.string.t_b67081a58bbf)
+                            ToolPage.OFFLINE_MAPS -> AppStrings.get(R.string.t_186198c3e8b6)
+                            ToolPage.SPEEDOMETER -> AppStrings.get(R.string.t_8f9fc45814e6)
+                            ToolPage.LEVELER -> AppStrings.get(R.string.t_5f7faed9ebd6)
+                            ToolPage.MY_PIN -> AppStrings.get(R.string.t_e2562d3458d6)
+                            ToolPage.AIR_PRESSURE -> AppStrings.get(R.string.t_c60e4c9cd653)
+                            ToolPage.SIGNAL -> AppStrings.get(R.string.t_1e1fa4e65a02)
+                            ToolPage.METAL_DETECTOR -> AppStrings.get(R.string.t_a6509386fdf4)
+                            ToolPage.STEPS -> AppStrings.get(R.string.t_ff925f345fdd)
+                            ToolPage.MAGNIFIER -> AppStrings.get(R.string.t_c6ec80e5881d)
+                            ToolPage.NIGHT_CAM -> AppStrings.get(R.string.t_39a342beb641)
+                            ToolPage.SOUND_METER -> AppStrings.get(R.string.t_cf4db8f1d716)
+                            ToolPage.HEART_RATE -> AppStrings.get(R.string.t_0c6642330c19)
+                            ToolPage.SCREEN_TORCH -> AppStrings.get(R.string.t_339a32ddfb00)
+                            ToolPage.WALKIE_TALKIE -> AppStrings.get(R.string.t_ac2d4f3adf1b)
+                            ToolPage.FILE_TRANSFER -> AppStrings.get(R.string.t_bf73826db5f8)
+                            ToolPage.LAN_INFO -> AppStrings.get(R.string.t_442b0162282f)
                         }
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (page == ToolPage.HUB) onBack() else page = ToolPage.HUB
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "بازگشت")
+                    IconButton(onClick = { navigateUp() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, AppStrings.get(R.string.t_a7976da7948a))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -98,11 +171,10 @@ fun ToolsScreen(
         }
     ) { padding ->
         when (page) {
-            ToolPage.HUB -> ToolsHub(
-                modifier = Modifier.padding(padding),
-                onOpen = { page = it },
-                sosActive = state.sosActive
-            )
+            ToolPage.HUB -> {
+                // Tools hub removed — all tools live in the map drawer menu.
+                LaunchedEffect(Unit) { onBack() }
+            }
             ToolPage.COMPASS -> CompassPage(
                 modifier = Modifier.padding(padding),
                 state = state
@@ -110,7 +182,8 @@ fun ToolsScreen(
             ToolPage.FLASHLIGHT -> FlashlightPage(
                 modifier = Modifier.padding(padding),
                 state = state,
-                onMode = viewModel::setFlashMode
+                onMode = viewModel::setFlashMode,
+                onStrobeHalfMs = viewModel::setStrobeHalfMs
             )
             ToolPage.SOS -> SosPage(
                 modifier = Modifier.padding(padding),
@@ -121,7 +194,7 @@ fun ToolsScreen(
                 onMessageChange = viewModel::setEmergencyMessage,
                 onShare = {
                     context.startActivity(
-                        Intent.createChooser(viewModel.buildShareLocationIntent(), "اشتراک موقعیت")
+                        Intent.createChooser(viewModel.buildShareLocationIntent(), AppStrings.get(R.string.t_544b8cc05f11))
                     )
                 },
                 onSms = {
@@ -177,15 +250,76 @@ fun ToolsScreen(
                 modifier = Modifier.padding(padding),
                 themeMode = themeMode,
                 onThemeChange = onThemeChange,
+                colorPalette = colorPalette,
+                onColorPaletteChange = onColorPaletteChange,
+                language = language,
+                onLanguageChange = onLanguageChange,
+                widgetMyLocation = widgetMyLocation,
+                widgetCompass = widgetCompass,
+                widgetAltitude = widgetAltitude,
+                widgetSpeed = widgetSpeed,
+                widgetCorner = widgetCorner,
+                onWidgetMyLocation = onWidgetMyLocation,
+                onWidgetCompass = onWidgetCompass,
+                onWidgetAltitude = onWidgetAltitude,
+                onWidgetSpeed = onWidgetSpeed,
+                onWidgetCorner = onWidgetCorner,
                 walkingSpeed = state.walkingSpeedKmh,
-                onSpeed = viewModel::setWalkingSpeed
+                onSpeed = viewModel::setWalkingSpeed,
+                onOpenOfflineMaps = { openPage(ToolPage.OFFLINE_MAPS) },
+                onRestartTour = onRestartTour
             )
             ToolPage.OFFLINE_MAPS -> OfflineMapsPage(
                 modifier = Modifier.padding(padding),
-                context = context,
                 userLat = state.userLat,
                 userLon = state.userLon
             )
+            ToolPage.SPEEDOMETER -> SpeedometerPage(
+                modifier = Modifier.padding(padding),
+                state = state,
+                onResetTrip = viewModel::resetTrip,
+                onUnit = viewModel::setSpeedUnit
+            )
+            ToolPage.LEVELER -> LevelerPage(
+                modifier = Modifier.padding(padding),
+                state = state
+            )
+            ToolPage.MY_PIN -> MyPinPage(
+                modifier = Modifier.padding(padding),
+                state = state,
+                onRefreshAddress = viewModel::refreshPinAddress,
+                onShare = {
+                    context.startActivity(
+                        Intent.createChooser(viewModel.buildShareLocationIntent(), AppStrings.get(R.string.t_544b8cc05f11))
+                    )
+                }
+            )
+            ToolPage.AIR_PRESSURE -> AirPressurePage(
+                modifier = Modifier.padding(padding),
+                state = state
+            )
+            ToolPage.SIGNAL -> SignalStrengthPage(
+                modifier = Modifier.padding(padding),
+                state = state
+            )
+            ToolPage.METAL_DETECTOR -> MetalDetectorPage(
+                modifier = Modifier.padding(padding),
+                state = state,
+                onCalibrate = viewModel::calibrateMetalDetector
+            )
+            ToolPage.STEPS -> StepsPage(
+                modifier = Modifier.padding(padding),
+                state = state,
+                onReset = viewModel::resetStepSession
+            )
+            ToolPage.MAGNIFIER -> MagnifierPage(modifier = Modifier.padding(padding))
+            ToolPage.NIGHT_CAM -> NightCamPage(modifier = Modifier.padding(padding))
+            ToolPage.SOUND_METER -> SoundMeterPage(modifier = Modifier.padding(padding))
+            ToolPage.HEART_RATE -> HeartRatePage(modifier = Modifier.padding(padding))
+            ToolPage.SCREEN_TORCH -> ScreenTorchPage(modifier = Modifier.padding(padding))
+            ToolPage.WALKIE_TALKIE -> WalkieTalkiePage(modifier = Modifier.padding(padding))
+            ToolPage.FILE_TRANSFER -> FileTransferPage(modifier = Modifier.padding(padding))
+            ToolPage.LAN_INFO -> LanHubInfoPage(modifier = Modifier.padding(padding))
         }
     }
 }
@@ -204,76 +338,206 @@ private fun ToolsHub(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "ابزارهای فضای باز",
+            AppStrings.get(R.string.t_72873d2daf4a),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         ToolTile(
-            title = "قطب‌نمای دیجیتال",
-            subtitle = "جهت‌یابی با سنسور مغناطیسی",
+            title = AppStrings.get(R.string.t_ac2d4f3adf1b),
+            subtitle = AppStrings.get(R.string.t_39532bf807fd),
+            icon = Icons.Filled.RecordVoiceOver,
+            color = Color(0xFF00695C),
+            onClick = { onOpen(ToolPage.WALKIE_TALKIE) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_50502e661fc1),
+            subtitle = AppStrings.get(R.string.t_9991b00896c5),
+            icon = Icons.Filled.SwapHoriz,
+            color = Color(0xFF4527A0),
+            onClick = { onOpen(ToolPage.FILE_TRANSFER) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_442b0162282f),
+            subtitle = AppStrings.get(R.string.t_3049e80f24a3),
+            icon = Icons.Filled.Wifi,
+            color = Color(0xFF0277BD),
+            onClick = { onOpen(ToolPage.LAN_INFO) }
+        )
+        Text(
+            AppStrings.get(R.string.t_420900d36d92),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_c6ec80e5881d),
+            subtitle = AppStrings.get(R.string.t_8e51a9c0443c),
+            icon = Icons.Filled.ZoomIn,
+            color = Color(0xFF00838F),
+            onClick = { onOpen(ToolPage.MAGNIFIER) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_39a342beb641),
+            subtitle = AppStrings.get(R.string.t_52d8dcdc0585),
+            icon = Icons.Filled.DarkMode,
+            color = Color(0xFF283593),
+            onClick = { onOpen(ToolPage.NIGHT_CAM) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_adc7128a20a0),
+            subtitle = AppStrings.get(R.string.t_7469303604e4),
+            icon = Icons.Filled.Mic,
+            color = Color(0xFF6A1B9A),
+            onClick = { onOpen(ToolPage.SOUND_METER) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_0c6642330c19),
+            subtitle = AppStrings.get(R.string.t_c6d023dc4d84),
+            icon = Icons.Filled.Favorite,
+            color = Color(0xFFC62828),
+            onClick = { onOpen(ToolPage.HEART_RATE) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_7d129218c01b),
+            subtitle = AppStrings.get(R.string.t_c063393baf66),
+            icon = Icons.Filled.Highlight,
+            color = Color(0xFFF9A825),
+            onClick = { onOpen(ToolPage.SCREEN_TORCH) }
+        )
+        Text(
+            AppStrings.get(R.string.t_9e10cd3d7b57),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_e366a11a2d63),
+            subtitle = AppStrings.get(R.string.t_4f006284ced8),
+            icon = Icons.Filled.Speed,
+            color = Color(0xFFD84315),
+            onClick = { onOpen(ToolPage.SPEEDOMETER) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_5f7faed9ebd6),
+            subtitle = AppStrings.get(R.string.t_77c0606bd9fa),
+            icon = Icons.Filled.SquareFoot,
+            color = Color(0xFF3949AB),
+            onClick = { onOpen(ToolPage.LEVELER) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_f14eef424bed),
+            subtitle = AppStrings.get(R.string.t_f9f6eb954b98),
+            icon = Icons.Filled.MyLocation,
+            color = Color(0xFF00838F),
+            onClick = { onOpen(ToolPage.MY_PIN) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_c60e4c9cd653),
+            subtitle = AppStrings.get(R.string.t_b39271aad5a1),
+            icon = Icons.Filled.Compress,
+            color = Color(0xFF5E35B1),
+            onClick = { onOpen(ToolPage.AIR_PRESSURE) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_1e1fa4e65a02),
+            subtitle = AppStrings.get(R.string.t_c38533cd3a13),
+            icon = Icons.Filled.SignalCellularAlt,
+            color = Color(0xFF00695C),
+            onClick = { onOpen(ToolPage.SIGNAL) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_a6509386fdf4),
+            subtitle = AppStrings.get(R.string.t_4e582b1c4841),
+            icon = Icons.Filled.Sensors,
+            color = Color(0xFF6D4C41),
+            onClick = { onOpen(ToolPage.METAL_DETECTOR) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_ff925f345fdd),
+            subtitle = AppStrings.get(R.string.t_8b6cafd420ec),
+            icon = Icons.Filled.DirectionsWalk,
+            color = Color(0xFF2E7D32),
+            onClick = { onOpen(ToolPage.STEPS) }
+        )
+        Text(
+            AppStrings.get(R.string.t_92445645bc76),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_815aaa7a2c42),
+            subtitle = AppStrings.get(R.string.t_5e625ac45bb1),
             icon = Icons.Filled.Explore,
             color = Color(0xFF1565C0),
             onClick = { onOpen(ToolPage.COMPASS) }
         )
         ToolTile(
-            title = "چراغ‌قوه چندحالته",
-            subtitle = "عادی · SOS · چشمک‌زن · فانوس",
+            title = AppStrings.get(R.string.t_55870cd8d8ca),
+            subtitle = AppStrings.get(R.string.t_87dfee7e522d),
             icon = Icons.Filled.FlashlightOn,
             color = Color(0xFFF9A825),
             onClick = { onOpen(ToolPage.FLASHLIGHT) }
         )
         ToolTile(
-            title = if (sosActive) "SOS فعال ⚠" else "دکمه اضطراری SOS",
-            subtitle = "چراغ + لرزش + اشتراک موقعیت",
+            title = if (sosActive) AppStrings.get(R.string.t_3379ea6cf765) else AppStrings.get(R.string.t_6175a68bc0a1),
+            subtitle = AppStrings.get(R.string.t_e4e4322f4ef7),
             icon = Icons.Filled.Sos,
             color = EmergencyRed,
             onClick = { onOpen(ToolPage.SOS) }
         )
         ToolTile(
-            title = "تخمین‌گر مسافت",
-            subtitle = "فاصله، سمت، Naismith و شیب",
+            title = AppStrings.get(R.string.t_a9b6772cf761),
+            subtitle = AppStrings.get(R.string.t_3594a4f40262),
             icon = Icons.Filled.Straighten,
             color = Color(0xFF00897B),
             onClick = { onOpen(ToolPage.DISTANCE) }
         )
         ToolTile(
-            title = "ارتفاع‌سنج + مختصات",
-            subtitle = "GPS، DMS و دقت موقعیت",
+            title = AppStrings.get(R.string.t_138d96662843),
+            subtitle = AppStrings.get(R.string.t_1c685408a1b5),
             icon = Icons.Filled.Terrain,
             color = Color(0xFF6A1B9A),
             onClick = { onOpen(ToolPage.ALTIMETER) }
         )
         ToolTile(
-            title = "طلوع / غروب خورشید",
-            subtitle = "ساعات طلایی برای برنامه‌ریزی",
+            title = AppStrings.get(R.string.t_290193517fac),
+            subtitle = AppStrings.get(R.string.t_dd4a6a4556ff),
             icon = Icons.Filled.WbTwilight,
             color = Color(0xFFEF6C00),
             onClick = { onOpen(ToolPage.SUN) }
         )
         ToolTile(
-            title = "چک‌لیست سفر",
-            subtitle = "آماده‌سازی قبل از حرکت",
+            title = AppStrings.get(R.string.t_fdef6a2cdcbd),
+            subtitle = AppStrings.get(R.string.t_0d65b23de2f3),
             icon = Icons.Filled.Checklist,
             color = Color(0xFF2E7D32),
             onClick = { onOpen(ToolPage.CHECKLIST) }
         )
         ToolTile(
-            title = "ماشین‌حساب pace",
-            subtitle = "سرعت و زمان بر کیلومتر",
+            title = AppStrings.get(R.string.t_73c9092d8aa8),
+            subtitle = AppStrings.get(R.string.t_f53895a2e4b5),
             icon = Icons.Filled.Speed,
             color = Color(0xFF00838F),
             onClick = { onOpen(ToolPage.PACE) }
         )
         ToolTile(
-            title = "تبدیل واحد",
-            subtitle = "متر/فوت · کیلومتر/مایل",
+            title = AppStrings.get(R.string.t_65e684a8ae47),
+            subtitle = AppStrings.get(R.string.t_926e55e6f522),
             icon = Icons.Filled.SwapHoriz,
             color = Color(0xFF5D4037),
             onClick = { onOpen(ToolPage.CONVERTER) }
         )
         ToolTile(
-            title = "تنظیمات و تم",
-            subtitle = "روشن / تاریک / سیستم",
+            title = AppStrings.get(R.string.t_0af3f3951830),
+            subtitle = AppStrings.get(R.string.t_0e9d8c5f39da),
+            icon = Icons.Filled.CloudDownload,
+            color = Color(0xFF00897B),
+            onClick = { onOpen(ToolPage.OFFLINE_MAPS) }
+        )
+        ToolTile(
+            title = AppStrings.get(R.string.t_418f2d5e7c96),
+            subtitle = AppStrings.get(R.string.t_f19dbab2cabd),
             icon = Icons.Filled.Settings,
             color = MaterialTheme.colorScheme.primary,
             onClick = { onOpen(ToolPage.SETTINGS) }
@@ -328,7 +592,7 @@ private fun CompassPage(modifier: Modifier = Modifier, state: ToolsUiState) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (!state.hasCompass && !state.compass.hasSensor) {
-            Text("قطب‌نما در این دستگاه پشتیبانی نمی‌شود", color = MaterialTheme.colorScheme.error)
+            Text(AppStrings.get(R.string.t_abe7dc3d9d06), color = MaterialTheme.colorScheme.error)
             return
         }
         Spacer(Modifier.height(16.dp))
@@ -348,10 +612,10 @@ private fun CompassPage(modifier: Modifier = Modifier, state: ToolsUiState) {
         )
         Spacer(Modifier.height(8.dp))
         val accLabel = when (state.compass.accuracy) {
-            3 -> "دقت عالی"
-            2 -> "دقت متوسط"
-            1 -> "دقت پایین — کالیبره کنید"
-            else -> "کالیبراسیون لازم"
+            3 -> AppStrings.get(R.string.t_6a527187f379)
+            2 -> AppStrings.get(R.string.t_39e60118e034)
+            1 -> AppStrings.get(R.string.t_cf5a0b36bab7)
+            else -> AppStrings.get(R.string.t_12fc3f06a2c8)
         }
         Text(accLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
@@ -359,8 +623,23 @@ private fun CompassPage(modifier: Modifier = Modifier, state: ToolsUiState) {
             onClick = {},
             label = {
                 Text(
-                    if (state.gpsHasFix) "GPS: ±${state.gpsAccuracy.toInt()}م"
-                    else "بدون GPS"
+                    if (state.gpsHasFix) {
+                        val prov = when (state.locationProvider.lowercase()) {
+                            "gps" -> AppStrings.get(R.string.loc_provider_gps)
+                            "fused" -> AppStrings.get(R.string.loc_provider_fused)
+                            "network" -> AppStrings.get(R.string.loc_provider_network)
+                            "passive" -> AppStrings.get(R.string.loc_provider_passive)
+                            "last" -> AppStrings.get(R.string.loc_provider_last)
+                            else -> state.locationProvider
+                        }
+                        AppStrings.get(
+                            R.string.fmt_location_provider_acc,
+                            prov,
+                            state.gpsAccuracy.toInt()
+                        )
+                    } else {
+                        AppStrings.get(R.string.t_6d6e33eaf894)
+                    }
                 )
             },
             leadingIcon = {
@@ -372,7 +651,7 @@ private fun CompassPage(modifier: Modifier = Modifier, state: ToolsUiState) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "دستگاه را به شکل عدد ۸ حرکت دهید تا قطب‌نما کالیبره شود.",
+            AppStrings.get(R.string.t_fac95596d2f6),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -442,7 +721,8 @@ private fun CompassRoseCanvas(azimuth: Float) {
 private fun FlashlightPage(
     modifier: Modifier = Modifier,
     state: ToolsUiState,
-    onMode: (FlashMode) -> Unit
+    onMode: (FlashMode) -> Unit,
+    onStrobeHalfMs: (Long) -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -453,7 +733,7 @@ private fun FlashlightPage(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (!state.hasFlash) {
-            Text("چراغ‌قوه در این دستگاه موجود نیست", color = MaterialTheme.colorScheme.error)
+            Text(AppStrings.get(R.string.t_221f0aceef21), color = MaterialTheme.colorScheme.error)
             return
         }
         Icon(
@@ -465,11 +745,11 @@ private fun FlashlightPage(
         )
         Text(
             when (state.flashMode) {
-                FlashMode.OFF -> "خاموش"
-                FlashMode.NORMAL -> "روشن (عادی)"
-                FlashMode.SOS -> "SOS (مورس)"
-                FlashMode.STROBE -> "چشمک‌زن سریع"
-                FlashMode.BEACON -> "فانوس (بیکن)"
+                FlashMode.OFF -> AppStrings.get(R.string.t_551b1db85bf7)
+                FlashMode.NORMAL -> AppStrings.get(R.string.t_b117dff3c5ee)
+                FlashMode.SOS -> AppStrings.get(R.string.t_dc0acf6635c7)
+                FlashMode.STROBE -> AppStrings.get(R.string.t_8a5f916a9e61)
+                FlashMode.BEACON -> AppStrings.get(R.string.t_0382bd00b199)
             },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
@@ -477,11 +757,11 @@ private fun FlashlightPage(
         Spacer(Modifier.height(8.dp))
         FlashMode.entries.forEach { mode ->
             val label = when (mode) {
-                FlashMode.OFF -> "خاموش"
-                FlashMode.NORMAL -> "عادی — روشن ثابت"
+                FlashMode.OFF -> AppStrings.get(R.string.t_551b1db85bf7)
+                FlashMode.NORMAL -> AppStrings.get(R.string.t_a37fb5d2690c)
                 FlashMode.SOS -> "SOS — ··· ——— ···"
-                FlashMode.STROBE -> "Strobe — چشمک سریع"
-                FlashMode.BEACON -> "Beacon — سیگنال آهسته"
+                FlashMode.STROBE -> AppStrings.get(R.string.t_90782c761197)
+                FlashMode.BEACON -> AppStrings.get(R.string.t_af2db162f8c2)
             }
             FilterChip(
                 selected = state.flashMode == mode,
@@ -493,8 +773,26 @@ private fun FlashlightPage(
                 }
             )
         }
+        if (state.flashMode == FlashMode.STROBE) {
+            val hz = (1000.0 / (2.0 * state.strobeHalfMs)).coerceIn(1.0, 20.0)
+            Text(
+                AppStrings.get(R.string.fmt_strobe_hz, hz),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Slider(
+                value = state.strobeHalfMs.toFloat(),
+                onValueChange = { onStrobeHalfMs(it.toLong()) },
+                valueRange = 25f..250f,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                AppStrings.get(R.string.t_bc63fe3c0892),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Text(
-            "در حالت SOS و Beacon باتری بیشتری مصرف می‌شود. پس از اتمام استفاده خاموش کنید.",
+            AppStrings.get(R.string.t_a9bce00e11a7),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -524,7 +822,7 @@ private fun SosPage(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "در مواقع اضطراری از این بخش استفاده کنید",
+            AppStrings.get(R.string.t_47fa0b44ea7b),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -541,7 +839,7 @@ private fun SosPage(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Filled.Sos, null, modifier = Modifier.size(48.dp))
                 Text(
-                    if (state.sosActive) "توقف SOS" else "فعال‌سازی SOS",
+                    if (state.sosActive) AppStrings.get(R.string.t_4a387639886f) else AppStrings.get(R.string.t_a603b29b65ca),
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
@@ -550,7 +848,7 @@ private fun SosPage(
 
         if (state.sosActive) {
             Text(
-                "چراغ‌قوه و لرزش در الگوی SOS فعال است",
+                AppStrings.get(R.string.t_b763ed0eed5d),
                 color = EmergencyRed,
                 fontWeight = FontWeight.Bold
             )
@@ -558,18 +856,18 @@ private fun SosPage(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("موقعیت فعلی", fontWeight = FontWeight.Bold)
+                Text(AppStrings.get(R.string.t_c8c2a6952790), fontWeight = FontWeight.Bold)
                 Text(
                     if (state.gpsHasFix)
                         String.format("%.5f, %.5f  (±%dm)", state.userLat, state.userLon, state.gpsAccuracy.toInt())
                     else
-                        "GPS در دسترس نیست — آخرین مختصات: ${String.format("%.5f, %.5f", state.userLat, state.userLon)}"
+                        AppStrings.get(R.string.fmt_gps_unavailable, String.format("%.5f, %.5f", state.userLat, state.userLon))
                 )
                 if (state.dmsLat.isNotBlank()) {
                     Text("${state.dmsLat}  /  ${state.dmsLon}", style = MaterialTheme.typography.bodySmall)
                 }
                 state.userAltitude?.let {
-                    Text("ارتفاع: ${it.toInt()} متر")
+                    Text(AppStrings.get(R.string.fmt_altitude_m, it.toInt()))
                 }
             }
         }
@@ -577,7 +875,7 @@ private fun SosPage(
         OutlinedTextField(
             value = state.emergencyPhone,
             onValueChange = onPhoneChange,
-            label = { Text("شماره اضطراری") },
+            label = { Text(AppStrings.get(R.string.t_37a59ca8421e)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -586,7 +884,7 @@ private fun SosPage(
         OutlinedTextField(
             value = state.emergencyMessage,
             onValueChange = onMessageChange,
-            label = { Text("پیام اضطراری") },
+            label = { Text(AppStrings.get(R.string.t_8a3f75e0212e)) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 2
         )
@@ -595,29 +893,29 @@ private fun SosPage(
             OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.Share, null)
                 Spacer(Modifier.width(4.dp))
-                Text("اشتراک")
+                Text(AppStrings.get(R.string.t_2b0e75609877))
             }
             OutlinedButton(onClick = onSms, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.Sms, null)
                 Spacer(Modifier.width(4.dp))
-                Text("پیامک")
+                Text(AppStrings.get(R.string.t_02b423285a21))
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onCall, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.Call, null)
                 Spacer(Modifier.width(4.dp))
-                Text("تماس")
+                Text(AppStrings.get(R.string.t_109807380624))
             }
             OutlinedButton(onClick = onMap, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Filled.Map, null)
                 Spacer(Modifier.width(4.dp))
-                Text("نقشه")
+                Text(AppStrings.get(R.string.t_39ab91bd579d))
             }
         }
 
         Text(
-            "اورژانس ایران: ۱۱۵ · هلال‌احمر: ۱۱۲ · پلیس: ۱۱۰",
+            AppStrings.get(R.string.t_fb5ba6b78aa2),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -643,12 +941,12 @@ private fun DistancePage(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("نقطه A (مبدا)", fontWeight = FontWeight.Bold)
+        Text(AppStrings.get(R.string.t_83144fceb187), fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = state.pointALat,
                 onValueChange = { onPointA(it, state.pointALon) },
-                label = { Text("عرض") },
+                label = { Text(AppStrings.get(R.string.t_6e63a5f0afb6)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -656,7 +954,7 @@ private fun DistancePage(
             OutlinedTextField(
                 value = state.pointALon,
                 onValueChange = { onPointA(state.pointALat, it) },
-                label = { Text("طول") },
+                label = { Text(AppStrings.get(R.string.t_db0dc5260f73)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -666,20 +964,20 @@ private fun DistancePage(
             OutlinedTextField(
                 value = state.elevA,
                 onValueChange = onElevA,
-                label = { Text("ارتفاع A (م)") },
+                label = { Text(AppStrings.get(R.string.t_4c42b69b2e48)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             )
-            TextButton(onClick = onMyA) { Text("موقعیت من") }
+            TextButton(onClick = onMyA) { Text(AppStrings.get(R.string.t_e2562d3458d6)) }
         }
 
-        Text("نقطه B (مقصد)", fontWeight = FontWeight.Bold)
+        Text(AppStrings.get(R.string.t_ed6109fa7e0a), fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = state.pointBLat,
                 onValueChange = { onPointB(it, state.pointBLon) },
-                label = { Text("عرض") },
+                label = { Text(AppStrings.get(R.string.t_6e63a5f0afb6)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -687,7 +985,7 @@ private fun DistancePage(
             OutlinedTextField(
                 value = state.pointBLon,
                 onValueChange = { onPointB(state.pointBLat, it) },
-                label = { Text("طول") },
+                label = { Text(AppStrings.get(R.string.t_db0dc5260f73)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -697,15 +995,15 @@ private fun DistancePage(
             OutlinedTextField(
                 value = state.elevB,
                 onValueChange = onElevB,
-                label = { Text("ارتفاع B (م)") },
+                label = { Text(AppStrings.get(R.string.t_e20ea092ac10)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             )
-            TextButton(onClick = onMyB) { Text("موقعیت من") }
+            TextButton(onClick = onMyB) { Text(AppStrings.get(R.string.t_e2562d3458d6)) }
         }
 
-        Text("سرعت پیاده‌روی: ${String.format("%.1f", state.walkingSpeedKmh)} کم/س", fontWeight = FontWeight.Medium)
+        Text("Walking speed: ${String.format("%.1f", state.walkingSpeedKmh)} km/h", fontWeight = FontWeight.Medium)
         Slider(
             value = state.walkingSpeedKmh,
             onValueChange = onSpeed,
@@ -719,19 +1017,25 @@ private fun DistancePage(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("نتیجه", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Text("مسافت: ${GeoUtils.formatDistance(dist)}")
+                    Text(AppStrings.get(R.string.t_21aaacba5888), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text("Distance: ${GeoUtils.formatDistance(dist)}")
                     state.estimatedBearing?.let {
-                        Text("سمت: ${it.toInt()}° (${GeoUtils.cardinalFa(it)})")
+                        Text("Bearing: ${it.toInt()}° (${GeoUtils.cardinalFa(it)})")
                     }
                     state.estimatedMinutes?.let {
-                        Text("زمان تقریبی پیاده: ${GeoUtils.formatDurationMinutes(it)}")
+                        Text("Walking ETA: ${GeoUtils.formatDurationMinutes(it)}")
                     }
                     state.naismithMinutes?.let {
-                        Text("Naismith (با صعود): ${GeoUtils.formatDurationMinutes(it)}")
+                        Text("Naismith (with climb): ${GeoUtils.formatDurationMinutes(it)}")
                     }
-                    state.slopePercent?.let {
-                        Text("شیب: ${String.format("%.1f", it)}%  (${String.format("%.1f", state.slopeDegrees)}°)")
+                    state.slopePercent?.let { pct ->
+                        Text(
+                            AppStrings.get(
+                                R.string.fmt_slope,
+                                pct,
+                                state.slopeDegrees ?: 0.0
+                            )
+                        )
                     }
                 }
             }
@@ -761,21 +1065,21 @@ private fun AltimeterPage(modifier: Modifier = Modifier, state: ToolsUiState) {
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
-        Text("متر از سطح دریا", style = MaterialTheme.typography.titleMedium)
+        Text(AppStrings.get(R.string.t_1e82c8f9c23b), style = MaterialTheme.typography.titleMedium)
         state.userAltitude?.let {
-            Text("${GeoUtils.metersToFeet(it).toInt()} فوت", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(AppStrings.get(R.string.fmt_feet, GeoUtils.metersToFeet(it).toInt()), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         HorizontalDivider()
-        InfoRow("وضعیت GPS", if (state.gpsHasFix) "فعال" else "بدون سیگنال")
-        InfoRow("دقت افقی", if (state.gpsHasFix) "±${state.gpsAccuracy.toInt()} م" else "—")
-        InfoRow("عرض", String.format("%.6f", state.userLat))
-        InfoRow("طول", String.format("%.6f", state.userLon))
+        InfoRow(AppStrings.get(R.string.t_278390127bc7), if (state.gpsHasFix) AppStrings.get(R.string.t_25c499f43398) else AppStrings.get(R.string.t_5a3d9bfef3f1))
+        InfoRow(AppStrings.get(R.string.t_7845a4d1987c), if (state.gpsHasFix) AppStrings.get(R.string.fmt_gps_acc_short, state.gpsAccuracy.toInt()) else "—")
+        InfoRow(AppStrings.get(R.string.t_6e63a5f0afb6), String.format("%.6f", state.userLat))
+        InfoRow(AppStrings.get(R.string.t_db0dc5260f73), String.format("%.6f", state.userLon))
         if (state.dmsLat.isNotBlank()) {
-            InfoRow("DMS عرض", state.dmsLat)
-            InfoRow("DMS طول", state.dmsLon)
+            InfoRow(AppStrings.get(R.string.t_1a299927775c), state.dmsLat)
+            InfoRow(AppStrings.get(R.string.t_378c29af5bae), state.dmsLon)
         }
         Text(
-            "ارتفاع GPS ممکن است چند ده متر خطا داشته باشد. برای دقت بیشتر از API ارتفاع در نقشه استفاده کنید.",
+            AppStrings.get(R.string.t_0b107a5df000),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -810,12 +1114,12 @@ private fun ConverterPage(
         OutlinedTextField(
             value = state.convertInput,
             onValueChange = { onConvert(it, state.convertFrom) },
-            label = { Text("مقدار") },
+            label = { Text(AppStrings.get(R.string.t_f81f77468579)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
         )
-        Text("تبدیل از:", fontWeight = FontWeight.Medium)
+        Text(AppStrings.get(R.string.t_7531b227d2ed), fontWeight = FontWeight.Medium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             units.forEach { u ->
                 FilterChip(
@@ -859,7 +1163,7 @@ private fun SunPage(modifier: Modifier = Modifier, state: ToolsUiState) {
             tint = Color(0xFFEF6C00)
         )
         Text(
-            "بر اساس موقعیت فعلی",
+            AppStrings.get(R.string.t_a2cc355a9382),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -872,25 +1176,25 @@ private fun SunPage(modifier: Modifier = Modifier, state: ToolsUiState) {
             return
         }
         if (sun.isPolarDay) {
-            Text("روز قطبی — خورشید غروب نمی‌کند", color = MaterialTheme.colorScheme.primary)
+            Text(AppStrings.get(R.string.t_9dbf9315f160), color = MaterialTheme.colorScheme.primary)
         } else if (sun.isPolarNight) {
-            Text("شب قطبی — خورشید طلوع نمی‌کند", color = MaterialTheme.colorScheme.error)
+            Text(AppStrings.get(R.string.t_72771d7ea113), color = MaterialTheme.colorScheme.error)
         }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SunRow("طلوع", SunCalculator.formatTime(sun.sunriseMs), Icons.Filled.WbSunny)
-                SunRow("ظهر خورشیدی", SunCalculator.formatTime(sun.solarNoonMs), Icons.Filled.LightMode)
-                SunRow("غروب", SunCalculator.formatTime(sun.sunsetMs), Icons.Filled.NightsStay)
+                SunRow(AppStrings.get(R.string.t_0914423571bc), SunCalculator.formatTime(sun.sunriseMs), Icons.Filled.WbSunny)
+                SunRow(AppStrings.get(R.string.t_dbd7de09167c), SunCalculator.formatTime(sun.solarNoonMs), Icons.Filled.LightMode)
+                SunRow(AppStrings.get(R.string.t_5e58ee453d2c), SunCalculator.formatTime(sun.sunsetMs), Icons.Filled.NightsStay)
                 HorizontalDivider()
-                SunRow("ساعت طلایی صبح", SunCalculator.formatTime(sun.goldenHourMorningMs), Icons.Filled.PhotoCamera)
-                SunRow("ساعت طلایی عصر", SunCalculator.formatTime(sun.goldenHourEveningMs), Icons.Filled.PhotoCamera)
+                SunRow(AppStrings.get(R.string.t_b06f04025dd3), SunCalculator.formatTime(sun.goldenHourMorningMs), Icons.Filled.PhotoCamera)
+                SunRow(AppStrings.get(R.string.t_5851a38e3b26), SunCalculator.formatTime(sun.goldenHourEveningMs), Icons.Filled.PhotoCamera)
                 sun.dayLengthMinutes?.let {
-                    SunRow("طول روز", GeoUtils.formatDurationMinutes(it), Icons.Filled.Schedule)
+                    SunRow(AppStrings.get(R.string.t_ca5221ce8882), GeoUtils.formatDurationMinutes(it), Icons.Filled.Schedule)
                 }
             }
         }
         Text(
-            "محاسبه تقریبی NOAA — برای برنامه‌ریزی مسیر کافی است (±۱–۲ دقیقه).",
+            AppStrings.get(R.string.t_3e06f926e5fb),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -933,7 +1237,7 @@ private fun ChecklistPage(
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            "$done از $total آماده",
+            AppStrings.get(R.string.t_f3111e0830f9),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
@@ -962,7 +1266,7 @@ private fun ChecklistPage(
             }
         }
         TextButton(onClick = onReset, modifier = Modifier.align(Alignment.End)) {
-            Text("بازنشانی")
+            Text(AppStrings.get(R.string.t_a1e2ce5fd32d))
         }
     }
 }
@@ -982,14 +1286,14 @@ private fun PacePage(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "مسافت و زمان را وارد کنید تا pace محاسبه شود",
+            AppStrings.get(R.string.t_adbaac6bf0bc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         OutlinedTextField(
             value = state.paceDistanceKm,
             onValueChange = onDistance,
-            label = { Text("مسافت (کیلومتر)") },
+            label = { Text(AppStrings.get(R.string.t_5dad5502d0ae)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -998,7 +1302,7 @@ private fun PacePage(
             OutlinedTextField(
                 value = state.paceHours,
                 onValueChange = onHours,
-                label = { Text("ساعت") },
+                label = { Text(AppStrings.get(R.string.t_1120f944ebdd)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -1006,7 +1310,7 @@ private fun PacePage(
             OutlinedTextField(
                 value = state.paceMinutes,
                 onValueChange = onMinutes,
-                label = { Text("دقیقه") },
+                label = { Text(AppStrings.get(R.string.t_4fec517158da)) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -1018,7 +1322,7 @@ private fun PacePage(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
             ) {
                 Column(Modifier.padding(20.dp)) {
-                    Text("نتیجه", fontWeight = FontWeight.Bold)
+                    Text(AppStrings.get(R.string.t_21aaacba5888), fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text(
                         state.paceResult,
@@ -1036,8 +1340,24 @@ private fun SettingsPage(
     modifier: Modifier = Modifier,
     themeMode: ThemeMode,
     onThemeChange: (ThemeMode) -> Unit,
+    colorPalette: ColorPalette,
+    onColorPaletteChange: (ColorPalette) -> Unit,
+    language: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit,
+    widgetMyLocation: Boolean,
+    widgetCompass: Boolean,
+    widgetAltitude: Boolean,
+    widgetSpeed: Boolean,
+    widgetCorner: String,
+    onWidgetMyLocation: (Boolean) -> Unit,
+    onWidgetCompass: (Boolean) -> Unit,
+    onWidgetAltitude: (Boolean) -> Unit,
+    onWidgetSpeed: (Boolean) -> Unit,
+    onWidgetCorner: (String) -> Unit,
     walkingSpeed: Float,
-    onSpeed: (Float) -> Unit
+    onSpeed: (Float) -> Unit,
+    onOpenOfflineMaps: () -> Unit = {},
+    onRestartTour: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -1046,12 +1366,28 @@ private fun SettingsPage(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("پوسته ظاهری", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.language), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        AppLanguage.entries.forEach { lang ->
+            FilterChip(
+                selected = language == lang,
+                onClick = { onLanguageChange(lang) },
+                label = { Text("${lang.nativeName} (${lang.englishName})") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        HorizontalDivider()
+        Text(stringResource(R.string.light_dark), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         ThemeMode.entries.forEach { mode ->
+            val label = when (mode) {
+                ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
+                ThemeMode.LIGHT -> stringResource(R.string.theme_light)
+                ThemeMode.DARK -> stringResource(R.string.theme_dark)
+            }
             FilterChip(
                 selected = themeMode == mode,
                 onClick = { onThemeChange(mode) },
-                label = { Text(mode.labelFa) },
+                label = { Text(label) },
                 leadingIcon = {
                     Icon(
                         when (mode) {
@@ -1065,19 +1401,124 @@ private fun SettingsPage(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+
         HorizontalDivider()
-        Text("سرعت پیش‌فرض پیاده‌روی", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text("${String.format("%.1f", walkingSpeed)} کیلومتر بر ساعت")
+        Text(stringResource(R.string.color_palette), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        ColorPalette.entries.forEach { pal ->
+            val name = when (pal) {
+                ColorPalette.FOREST -> stringResource(R.string.palette_forest)
+                ColorPalette.OCEAN -> stringResource(R.string.palette_ocean)
+                ColorPalette.SUNSET -> stringResource(R.string.palette_sunset)
+                ColorPalette.ALPINE -> stringResource(R.string.palette_alpine)
+                ColorPalette.PURPLE -> stringResource(R.string.palette_purple)
+                ColorPalette.CRIMSON -> stringResource(R.string.palette_crimson)
+            }
+            FilterChip(
+                selected = colorPalette == pal,
+                onClick = { onColorPaletteChange(pal) },
+                label = { Text(name) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        HorizontalDivider()
+        Text(stringResource(R.string.map_widgets), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            stringResource(R.string.widgets_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SettingsSwitch(stringResource(R.string.widget_my_location), widgetMyLocation, onWidgetMyLocation)
+        SettingsSwitch(stringResource(R.string.widget_compass), widgetCompass, onWidgetCompass)
+        SettingsSwitch(stringResource(R.string.widget_altitude), widgetAltitude, onWidgetAltitude)
+        SettingsSwitch(stringResource(R.string.widget_speed), widgetSpeed, onWidgetSpeed)
+
+        Text(
+            stringResource(R.string.widget_position),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        listOf(
+            "top_start" to R.string.corner_top_start,
+            "top_end" to R.string.corner_top_end,
+            "bottom_start" to R.string.corner_bottom_start,
+            "bottom_end" to R.string.corner_bottom_end
+        ).forEach { (key, labelRes) ->
+            FilterChip(
+                selected = widgetCorner == key,
+                onClick = { onWidgetCorner(key) },
+                label = { Text(stringResource(labelRes)) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        HorizontalDivider()
+        Text(stringResource(R.string.offline_maps), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenOfflineMaps),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = Color(0xFF00897B).copy(alpha = 0.12f)
+            )
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(Color(0xFF00897B).copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.CloudDownload,
+                        null,
+                        tint = Color(0xFF00897B),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.offline_maps),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        stringResource(R.string.offline_maps_sub),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    Icons.Filled.ChevronLeft,
+                    null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        OutlinedButton(onClick = onRestartTour, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.restart_tour))
+        }
+
+        HorizontalDivider()
+        Text(stringResource(R.string.walking_speed), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("${String.format("%.1f", walkingSpeed)} ${stringResource(R.string.kmh)}")
         Slider(value = walkingSpeed, onValueChange = onSpeed, valueRange = 1f..10f, steps = 17)
         HorizontalDivider()
-        Text("درباره", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.about), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(
-            "PeaksTracker ${BuildConfig.VERSION_NAME} — ابزار بومی کوهنوردی با نقشه OSM، ارتفاع‌سنجی، ترکینگ، SOS و ابزارهای ایمنی فضای باز.",
+            stringResource(R.string.about_body, BuildConfig.VERSION_NAME),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            "نسخه کد: ${BuildConfig.VERSION_CODE}",
+            stringResource(R.string.version_code, BuildConfig.VERSION_CODE),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1085,377 +1526,17 @@ private fun SettingsPage(
 }
 
 @Composable
-private fun OfflineMapsPage(
-    modifier: Modifier = Modifier,
-    context: android.content.Context,
-    userLat: Double = 35.6892,
-    userLon: Double = 51.3890
-) {
-    val offlineManager = remember {
-        com.peaks.tracker.PeaksApplication.from(context).container.offlineMapManager
-    }
-    val prefs = remember {
-        com.peaks.tracker.PeaksApplication.from(context).container.prefs
-    }
-    val downloadState by offlineManager.state.collectAsStateWithLifecycle()
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableStateOf(0) }
-    var downloadTotal by remember { mutableStateOf(0) }
-    var lastMessage by remember { mutableStateOf<String?>(null) }
-    var installTick by remember { mutableStateOf(0) }
-    var terrain3d by remember { mutableStateOf(prefs.terrain3dEnabled) }
-    var preferMbtiles by remember { mutableStateOf(prefs.preferOfflineMbtiles) }
-
-    // Force recompute after install/remove.
-    val isMbtilesInstalled = remember(installTick, downloadState) { offlineManager.isMbtilesInstalled() }
-    val isInstalled = isMbtilesInstalled || offlineManager.isIranMountainsCached()
-    val installedSizeMB = offlineManager.getCachedMapSizeMB()
-    val mbtilesSizeMB = offlineManager.getMbtilesSizeMB()
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+private fun SettingsSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Header
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        ) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Filled.Terrain, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(48.dp))
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "نقشه آفلاین کوه‌های ایران",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "نصب MBTiles داخلی برای استفاده در حالت هواپیما + زمین سه‌بعدی (چرخش نقشه) و همگام‌سازی تم",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-
-        // 3D terrain toggle
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "زمین سه‌بعدی (چرخش نقشه)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "فعال‌سازی ژست چرخش دو انگشتی روی نقشه (osmdroid). برای شیب واقعی به MapLibre نیاز است.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = terrain3d,
-                    onCheckedChange = {
-                        terrain3d = it
-                        prefs.terrain3dEnabled = it
-                        val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
-                        if (mapView != null) {
-                            com.peaks.tracker.data.map.MapStyleHelper.applyTerrain3d(mapView, it)
-                        }
-                        lastMessage = if (it) "زمین سه‌بعدی فعال شد — روی نقشه بچرخانید" else "زمین سه‌بعدی غیرفعال شد"
-                    }
-                )
-            }
-        }
-
-        // Prefer offline MBTiles toggle
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "اولویت نقشه آفلاین MBTiles",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "پس از نصب، نقشه از فایل MBTiles خوانده می‌شود (حتی در حالت هواپیما). تم روشن/تاریک فایل مربوطه را جابه‌جا می‌کند.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = preferMbtiles,
-                    onCheckedChange = {
-                        preferMbtiles = it
-                        prefs.preferOfflineMbtiles = it
-                        lastMessage = if (it) "MBTiles اولویت دارد" else "نقشه آنلاین/کش اولویت دارد"
-                    }
-                )
-            }
-        }
-
-        // Status card
-        if (isInstalled) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF2E7D32).copy(alpha = 0.1f))
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF2E7D32), modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (isMbtilesInstalled) "MBTiles نصب شده ✓" else "کش آفلاین موجود ✓",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF2E7D32)
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "حجم MBTiles: ${mbtilesSizeMB} MB · مجموع: ${installedSizeMB} MB",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        "نقشه کوه‌های ایران روی دستگاه شماست و در حالت هواپیما قابل استفاده است.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                offlineManager.removeMbtiles()
-                                val cacheDir = File(context.getExternalFilesDir(null), "osmdroid")
-                                if (cacheDir.exists()) cacheDir.deleteRecursively()
-                                installTick++
-                                lastMessage = "نقشه آفلاین حذف شد"
-                            }
-                        ) {
-                            Icon(Icons.Filled.Delete, null, tint = Color(0xFFE53935))
-                            Spacer(Modifier.width(4.dp))
-                            Text("حذف نقشه")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                isDownloading = true
-                                offlineManager.installBundledMbtiles(
-                                    onProgress = { p, t ->
-                                        downloadProgress = p
-                                        downloadTotal = t
-                                    },
-                                    onComplete = { _, msg ->
-                                        isDownloading = false
-                                        installTick++
-                                        lastMessage = msg
-                                    }
-                                )
-                            }
-                        ) {
-                            Icon(Icons.Filled.Download, null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("نصب مجدد")
-                        }
-                    }
-                }
-            }
-        } else {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.FileDownload, null, tint = Color(0xFF00897B), modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "نیاز به نصب",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00897B)
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "نقشه داخلی (assets) بدون اینترنت نصب می‌شود. بسته‌های کامل‌تر از GitHub Releases قابل دریافت‌اند.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Install Offline Map — works in airplane mode from bundled assets
-        if (!isMbtilesInstalled && !isDownloading) {
-            Button(
-                onClick = {
-                    isDownloading = true
-                    downloadProgress = 0
-                    downloadTotal = 0
-                    // No MapView required — copies assets → filesDir (airplane-mode safe).
-                    offlineManager.installBundledMbtiles(
-                        onProgress = { progress, total ->
-                            downloadProgress = progress
-                            downloadTotal = total
-                        },
-                        onComplete = { success: Boolean, msg: String ->
-                            isDownloading = false
-                            installTick++
-                            lastMessage = msg
-                            if (success) {
-                                prefs.preferOfflineMbtiles = true
-                                preferMbtiles = true
-                            }
-                        }
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00897B))
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.FileDownload, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("نصب نقشه آفلاین (MBTiles)", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // Progress indicator
-        if (isDownloading) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("در حال نصب...", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        progress = if (downloadTotal > 0) downloadProgress.toFloat() / downloadTotal else 0f,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (downloadTotal > 0) "$downloadProgress / $downloadTotal" else "…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Offline area download (existing CacheManager-based)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    "ذخیره منطقه فعلی (CacheManager)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "نقشه منطقه فعلی موقعیت شما را برای استفاده آفلاین ذخیره می‌کند. " +
-                        "منطقه ۱۲ کیلومتری، زوم ۱۰–۱۴. نیاز به اینترنت دارد.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(12.dp))
-                val mapView = com.peaks.tracker.PeaksApplication.from(context).container.mapViewRef?.get()
-                Button(
-                    onClick = {
-                        if (mapView != null) {
-                            offlineManager.downloadArea(mapView, userLat, userLon)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = mapView != null
-                ) {
-                    Text("ذخیره منطقه فعلی")
-                }
-            }
-        }
-
-        // Status messages from downloadState
-        when (val ds = downloadState) {
-            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Starting -> {
-                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF00897B).copy(alpha = 0.1f))) {
-                    Text("در حال آماده‌سازی...", modifier = Modifier.padding(16.dp), color = Color(0xFF00897B), fontWeight = FontWeight.Bold)
-                }
-            }
-            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Progress -> {
-                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF00897B).copy(alpha = 0.1f))) {
-                    Column(Modifier.padding(16.dp)) {
-                        LinearProgressIndicator(
-                            progress = if (ds.total > 0) ds.downloaded.toFloat() / ds.total else 0f,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text("در حال پردازش... (${ds.downloaded})", color = Color(0xFF00897B))
-                    }
-                }
-            }
-            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Done -> {
-                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF2E7D32).copy(alpha = 0.1f))) {
-                    Text(ds.message.ifBlank { "نصب کامل شد ✓" }, modifier = Modifier.padding(16.dp), color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
-                }
-            }
-            is com.peaks.tracker.data.map.OfflineMapManager.DownloadState.Failed -> {
-                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFFE53935).copy(alpha = 0.1f))) {
-                    Text("خطا: ${ds.reason}", modifier = Modifier.padding(16.dp), color = Color(0xFFE53935), fontWeight = FontWeight.Bold)
-                }
-            }
-            else -> {}
-        }
-
-        lastMessage?.let { msg ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Text(msg, modifier = Modifier.padding(16.dp), fontWeight = FontWeight.Medium)
-            }
-        }
-
-        // Info section
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("مشخصات نقشه ایران", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                InfoRow("منبع", "OpenStreetMap + OpenTopoMap + MBTiles")
-                InfoRow("پوشش", "سلسلة البرز، زاگرس، کوه‌های مرکزی و شمال ایران")
-                InfoRow("تم", "روشن (iran-mountains) / تاریک (iran-mountains-dark)")
-                InfoRow("فرمت", "MBTiles (SQLite، فشرده و سریع)")
-                InfoRow("حالت هواپیما", "پس از نصب MBTiles کاملاً آفلاین")
-                InfoRow("۳D", "چرخش دو انگشتی (osmdroid RotationGesture)")
-                InfoRow("به‌روزرسانی", "بسته‌های کامل: GitHub Releases v2.3-assets")
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        Text(
-            "نکته: بسته دموی داخلی برای تست آفلاین است. برای پوشش کامل زوم بالا، بسته کامل را از GitHub Release v2.3-assets نصب کنید.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
+
 

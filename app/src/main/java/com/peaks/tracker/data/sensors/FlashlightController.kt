@@ -56,8 +56,22 @@ class FlashlightController(
         }
     }
 
+    /** Strobe half-period in ms (on or off). 50 → ~10 Hz, 100 → ~5 Hz. */
+    var strobeHalfMs: Long = 50L
+        private set
+
+    fun setStrobeHalfMs(ms: Long) {
+        strobeHalfMs = ms.coerceIn(25L, 400L)
+        if (currentMode == FlashMode.STROBE) {
+            // Restart pattern with new rate
+            stopPattern()
+            currentMode = FlashMode.OFF
+            setMode(FlashMode.STROBE)
+        }
+    }
+
     fun setMode(mode: FlashMode) {
-        if (mode == currentMode) return
+        if (mode == currentMode && mode != FlashMode.STROBE) return
         stopPattern()
         currentMode = mode
         when (mode) {
@@ -136,8 +150,10 @@ class FlashlightController(
         return seq
     }
 
-    private fun strobeSequence(): List<Pair<Boolean, Long>> =
-        listOf(true to 50L, false to 50L)
+    private fun strobeSequence(): List<Pair<Boolean, Long>> {
+        val half = strobeHalfMs
+        return listOf(true to half, false to half)
+    }
 
     private fun beaconSequence(): List<Pair<Boolean, Long>> =
         listOf(true to 1000L, false to 2000L)

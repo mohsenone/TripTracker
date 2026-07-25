@@ -56,7 +56,7 @@ class TrackingViewModel(application: Application) : AndroidViewModel(application
                 type = "application/gpx+xml"
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, track.name)
-                putExtra(Intent.EXTRA_TEXT, "مسیر GPX از PeaksTracker: ${track.name}")
+                putExtra(Intent.EXTRA_TEXT, "GPX track from PeaksTracker: ${track.name}")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         } catch (_: Exception) {
@@ -69,11 +69,11 @@ class TrackingViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun importTrackFromGpx(gpxContent: String) {
-        val track = GpxExporter.fromGpx(gpxContent)
-        if (track != null) {
-            trackRepository.saveTrack(track)
-            loadTracks()
-        }
+    /** @return true if import succeeded and track was saved */
+    fun importTrackFromGpx(gpxContent: String): Boolean {
+        val track = GpxExporter.fromGpx(gpxContent) ?: return false
+        trackRepository.saveTrack(track)
+        loadTracks()
+        return true
     }
 }

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.peaks.tracker.PeaksApplication
+import com.peaks.tracker.data.location.TrackingLocationService
 import com.peaks.tracker.data.model.GeoPoint2
 import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.model.SearchResult
@@ -22,6 +23,40 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * High-frequency GPS / nav HUD fields.
+ * Updated every location tick without forcing structural map recomposition.
+ */
+data class MapGpsHudState(
+    val userLat: Double = 35.7219,
+    val userLon: Double = 51.3347,
+    val userAltitude: Double? = null,
+    val userAltitudeSource: String = "—",
+    val gpsHasFix: Boolean = false,
+    val gpsAccuracy: Float = 0f,
+    val gpsSpeedMps: Float = 0f,
+    /** Device/GPS heading in degrees (0=N). Valid when [hasCompassHeading] or GPS seeded. */
+    val userBearing: Float = 0f,
+    /** True once compass (or GPS course seed) has produced a real heading — 0° is valid north. */
+    val hasCompassHeading: Boolean = false,
+    /** Active fix provider: gps / network / fused / passive / last. */
+    val locationProvider: String = "none",
+    /** True when using coarse or alternate (non-GNSS) positioning. */
+    val locationDegraded: Boolean = false,
+    val distanceToSelected: Double? = null,
+    val bearingToSelected: Double? = null,
+    val distanceToTarget: Double? = null,
+    val bearingToTarget: Double? = null,
+    val distanceToNavEnd: Double? = null,
+    val bearingToNavEnd: Double? = null,
+    val navProgressIndex: Int = 0
+)
+
+/**
+ * Structural map state (peaks, routes, search, tracking flag, etc.).
+ * GPS position fields are mirrored here at low frequency for call sites that only
+ * read [uiState]; prefer [MapGpsHudState] for HUD widgets.
+ */
 data class MapUiState(
     val peaks: List<Peak> = emptyList(),
     val isLoadingPeaks: Boolean = false,
@@ -34,6 +69,9 @@ data class MapUiState(
     val gpsHasFix: Boolean = false,
     val gpsAccuracy: Float = 0f,
     val gpsSpeedMps: Float = 0f,
+    val userBearing: Float = 0f,
+    val locationProvider: String = "none",
+    val locationDegraded: Boolean = false,
     val selectedPeak: Peak? = null,
     val targetPeak: Peak? = null,
     val route: List<GeoPoint2> = emptyList(),
@@ -47,7 +85,11 @@ data class MapUiState(
     val isLoadingDrive: Boolean = false,
     val isTracking: Boolean = false,
     val currentTrack: Track? = null,
-    // Advanced live search
+    val appliedTrack: Track? = null,
+    val isNavigating: Boolean = false,
+    val distanceToNavEnd: Double? = null,
+    val bearingToNavEnd: Double? = null,
+    val navProgressIndex: Int = 0,
     val searchQuery: String = "",
     val searchResults: List<SearchResult> = emptyList(),
     val searchHistory: List<String> = emptyList(),
@@ -58,19 +100,25 @@ data class MapUiState(
     val tappedElevation: Double? = null,
     val isLoadingTappedElev: Boolean = false,
     val peaksError: String? = null,
-    // Distance estimator from map
     val distanceToSelected: Double? = null,
     val bearingToSelected: Double? = null,
-    // Connectivity + bearing navigator
     val isOnline: Boolean = true,
     val bearingToTarget: Double? = null,
-    val distanceToTarget: Double? = null
+    val distanceToTarget: Double? = null,
+    /** Nearby community trails (with optional geometry) for map layer. */
+    val communityTrails: List<com.peaks.tracker.data.model.CommunityTrail> = emptyList(),
+    val showCommunityOnMap: Boolean = true,
+    val isLoadingCommunity: Boolean = false,
+    val selectedCommunityTrailId: String? = null,
+    /** One-shot user-visible error (community nav, etc.). */
+    val mapMessage: String? = null
 )
 
 class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val container = PeaksApplication.from(application).container
     private val peakRepository = container.peakRepository
     private val trackRepository = container.trackRepository
+    private val communityRepository = container.communityRepository
     private val locationService = container.locationService
     private val prefs = container.prefs
     private val networkMonitor = container.networkMonitor
@@ -78,9 +126,16 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MapUiState(isOnline = networkMonitor.isOnline))
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
 
+    private val _gpsHud = MutableStateFlow(MapGpsHudState())
+    val gpsHud: StateFlow<MapGpsHudState> = _gpsHud.asStateFlow()
+
     private var searchJob: Job? = null
+    private var routeJob: Job? = null
+    private var communityJob: Job? = null
+    private var elevJob: Job? = null
+    private var gpsJob: Job? = null
     private var lastActiveSaveMs: Long = 0L
-    private var gpsStarted = false
+    private var lastUiMirrorMs: Long = 0L
 
     init {
         val activeTrack = trackRepository.getActiveTrack()
@@ -88,45 +143,169 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(isTracking = true, currentTrack = activeTrack)
             }
+            // Resume FGS if a recording was mid-flight when the process died.
+            TrackingLocationService.start(getApplication())
         }
-        _uiState.update { it.copy(searchHistory = prefs.getSearchHistory()) }
+        _uiState.update {
+            it.copy(
+                searchHistory = prefs.getSearchHistory(),
+                showCommunityOnMap = prefs.showCommunityOnMap
+            )
+        }
         startGps()
         observeNetwork()
+        observeTrackingStopped()
         loadPeaksNearby()
+        loadCommunityNearby()
+    }
+
+    private fun observeTrackingStopped() {
+        viewModelScope.launch {
+            container.trackingStopped.collect {
+                // Notification "Stop" already finalized the track in DB.
+                _uiState.update {
+                    it.copy(
+                        isTracking = false,
+                        currentTrack = null,
+                        targetPeak = null,
+                        route = emptyList(),
+                        distanceToTarget = null,
+                        bearingToTarget = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearMapMessage() {
+        _uiState.update { it.copy(mapMessage = null) }
     }
 
     private fun observeNetwork() {
         viewModelScope.launch {
             networkMonitor.connectivityFlow().collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
+                if (online && _uiState.value.showCommunityOnMap) {
+                    loadCommunityNearby()
+                }
             }
         }
     }
 
-    fun startGps() {
-        if (gpsStarted) return
-        gpsStarted = true
+    fun setShowCommunityOnMap(show: Boolean) {
+        prefs.showCommunityOnMap = show
+        _uiState.update {
+            it.copy(
+                showCommunityOnMap = show,
+                communityTrails = if (show) it.communityTrails else emptyList(),
+                selectedCommunityTrailId = if (show) it.selectedCommunityTrailId else null
+            )
+        }
+        if (show) loadCommunityNearby()
+    }
+
+    fun loadCommunityNearby() {
+        if (!prefs.showCommunityOnMap) return
+        communityJob?.cancel()
+        communityJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCommunity = true) }
+            val s = _uiState.value
+            val lat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
+            val lon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
+            communityRepository.listNearby(
+                lat = lat,
+                lon = lon,
+                radiusM = 120_000.0,
+                includeGeometry = true,
+                limit = 30
+            ).fold(
+                onSuccess = { list ->
+                    _uiState.update {
+                        it.copy(communityTrails = list, isLoadingCommunity = false)
+                    }
+                },
+                onFailure = {
+                    _uiState.update { it.copy(isLoadingCommunity = false) }
+                }
+            )
+        }
+    }
+
+    fun selectCommunityTrail(id: String?) {
+        _uiState.update { it.copy(selectedCommunityTrailId = id) }
+    }
+
+    /**
+     * Download community trail GPX, save locally, and start navigation on map.
+     */
+    fun navigateCommunityTrail(trailId: String) {
         viewModelScope.launch {
-            locationService.getLocationUpdates(3000)
+            communityRepository.downloadGpx(trailId).fold(
+                onSuccess = { gpx ->
+                    val track = com.peaks.tracker.data.util.GpxExporter.fromGpx(gpx)
+                    if (track == null || track.waypoints.size < 2) {
+                        _uiState.update {
+                            it.copy(mapMessage = "Could not open trail (invalid GPX)")
+                        }
+                        return@fold
+                    }
+                    val title = _uiState.value.communityTrails.find { it.id == trailId }?.title
+                    val named = if (!title.isNullOrBlank()) track.copy(name = title) else track
+                    trackRepository.saveTrack(named)
+                    applySavedTrack(named)
+                    _uiState.update { it.copy(selectedCommunityTrailId = null) }
+                },
+                onFailure = { e ->
+                    _uiState.update {
+                        it.copy(mapMessage = e.message ?: "Failed to download trail")
+                    }
+                }
+            )
+        }
+    }
+
+    fun startGps() {
+        if (gpsJob?.isActive == true) return
+        gpsJob = viewModelScope.launch {
+            // Shared LocationService retries after permission grant; 1s multi-provider stream.
+            locationService.getLocationUpdates(1000)
                 .collect { status ->
-                    val prev = _uiState.value
-                    val justGotFix = status.hasFix && !prev.gpsHasFix
-                    val resolvedAlt = if (status.hasFix && status.altitude > 0) {
+                    val prevUi = _uiState.value
+                    val prevHud = _gpsHud.value
+                    val justGotFix = status.hasFix && !prevHud.gpsHasFix
+                    // Use provider altitude whenever present — including 0 / below MSL (Caspian, etc.).
+                    val resolvedAlt = if (status.hasFix && status.hasAltitude) {
                         status.altitude
                     } else {
-                        prev.userAltitude
+                        prevHud.userAltitude
                     }
-                    val resolvedSource =
-                        if (status.hasFix && status.altitude > 0) "gps" else prev.userAltitudeSource
+                    // Label altitude by active provider (gps / fused / network / …), not always "gps".
+                    val resolvedSource = when {
+                        status.hasFix && status.hasAltitude -> status.provider
+                        else -> prevHud.userAltitudeSource
+                    }
+                    val locProvider = if (status.hasFix) status.provider else prevHud.locationProvider
+                    val locDegraded = if (status.hasFix) status.isDegraded else true
 
-                    val selected = prev.selectedPeak
+                    // Compass owns facing direction. Seed from GPS course only once,
+                    // and never treat 0° (north) as "unset".
+                    val (bearing, hasHeading) = when {
+                        prevHud.hasCompassHeading ->
+                            prevHud.userBearing to true
+                        status.hasFix && status.bearing != 0f ->
+                            status.bearing to true
+                        else ->
+                            prevHud.userBearing to prevHud.hasCompassHeading
+                    }
+
+                    val selected = prevUi.selectedPeak
                     val dist = selected?.let {
                         GeoUtils.haversineMeters(status.lat, status.lon, it.lat, it.lon)
                     }
-                    val bearing = selected?.let {
+                    val bearingSel = selected?.let {
                         GeoUtils.bearingDegrees(status.lat, status.lon, it.lat, it.lon)
                     }
-                    val target = prev.targetPeak
+                    val target = prevUi.targetPeak
                     val distTarget = target?.let {
                         GeoUtils.haversineMeters(status.lat, status.lon, it.lat, it.lon)
                     }
@@ -134,52 +313,205 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         GeoUtils.bearingDegrees(status.lat, status.lon, it.lat, it.lon)
                     }
 
-                    _uiState.update {
-                        it.copy(
-                            userLat = status.lat,
-                            userLon = status.lon,
-                            lastKnownLat = status.lat,
-                            lastKnownLon = status.lon,
-                            userAltitude = resolvedAlt,
-                            userAltitudeSource = resolvedSource,
-                            gpsHasFix = status.hasFix,
-                            gpsAccuracy = status.accuracy,
-                            gpsSpeedMps = status.speedMps,
-                            distanceToSelected = dist,
-                            bearingToSelected = bearing,
-                            distanceToTarget = distTarget,
-                            bearingToTarget = bearingTarget
-                        )
+                    val navMetrics = if (prevUi.isNavigating && prevUi.appliedTrack != null) {
+                        computeNavMetrics(status.lat, status.lon, prevUi.appliedTrack)
+                    } else {
+                        null
                     }
 
-                    if (status.hasFix && status.altitude <= 0 && prev.userAltitude == null) {
+                    // High-frequency path: HUD only (avoids recomposing the whole map tree).
+                    _gpsHud.value = MapGpsHudState(
+                        userLat = status.lat,
+                        userLon = status.lon,
+                        userAltitude = resolvedAlt,
+                        userAltitudeSource = resolvedSource,
+                        gpsHasFix = status.hasFix,
+                        gpsAccuracy = status.accuracy,
+                        gpsSpeedMps = status.speedMps,
+                        userBearing = bearing,
+                        hasCompassHeading = hasHeading,
+                        locationProvider = locProvider,
+                        locationDegraded = locDegraded,
+                        distanceToSelected = dist,
+                        bearingToSelected = bearingSel,
+                        distanceToTarget = distTarget,
+                        bearingToTarget = bearingTarget,
+                        distanceToNavEnd = navMetrics?.remainingM ?: prevHud.distanceToNavEnd,
+                        bearingToNavEnd = navMetrics?.bearingToEnd ?: prevHud.bearingToNavEnd,
+                        navProgressIndex = navMetrics?.nearestIndex ?: prevHud.navProgressIndex
+                    )
+
+                    // Low-frequency mirror into structural state (first fix / every 5s).
+                    val now = System.currentTimeMillis()
+                    if (justGotFix || now - lastUiMirrorMs > 5_000L) {
+                        lastUiMirrorMs = now
+                        _uiState.update {
+                            it.copy(
+                                userLat = status.lat,
+                                userLon = status.lon,
+                                lastKnownLat = status.lat,
+                                lastKnownLon = status.lon,
+                                userAltitude = resolvedAlt,
+                                userAltitudeSource = resolvedSource,
+                                gpsHasFix = status.hasFix,
+                                gpsAccuracy = status.accuracy,
+                                gpsSpeedMps = status.speedMps,
+                                userBearing = bearing,
+                                locationProvider = locProvider,
+                                locationDegraded = locDegraded,
+                                distanceToSelected = dist,
+                                bearingToSelected = bearingSel,
+                                distanceToTarget = distTarget,
+                                bearingToTarget = bearingTarget,
+                                distanceToNavEnd = navMetrics?.remainingM ?: it.distanceToNavEnd,
+                                bearingToNavEnd = navMetrics?.bearingToEnd ?: it.bearingToNavEnd,
+                                navProgressIndex = navMetrics?.nearestIndex ?: it.navProgressIndex
+                            )
+                        }
+                    }
+
+                    // DEM fallback when GNSS altitude missing or coarse network-only fix.
+                    val needsElevApi = status.hasFix && (
+                        !status.hasAltitude ||
+                            (status.isDegraded && prevHud.userAltitudeSource != "api")
+                        ) && (prevHud.userAltitude == null || justGotFix)
+                    if (needsElevApi && prevHud.userAltitudeSource != "api") {
                         fetchElevationForUser(status.lat, status.lon)
                     }
 
-                    val targetAfterFix = prev.targetPeak
-                    if (justGotFix && targetAfterFix != null) {
-                        loadRouteToPeak(targetAfterFix)
+                    if (justGotFix) {
+                        // First real fix: reload nearby data around actual position.
+                        loadPeaksNearby()
+                        if (prefs.showCommunityOnMap) loadCommunityNearby()
+                        prevUi.targetPeak?.let { loadRouteToPeak(it) }
                     }
 
-                    if (_uiState.value.isTracking && status.hasFix) {
+                    if (prevUi.isTracking && status.hasFix) {
                         addWaypointFromGps(
                             status.lat,
                             status.lon,
-                            _uiState.value.userAltitude ?: 0.0
+                            resolvedAlt ?: 0.0
                         )
                     }
                 }
         }
     }
 
-    private fun fetchElevationForUser(lat: Double, lon: Double) {
-        viewModelScope.launch {
-            val elev = peakRepository.getElevation(lat, lon)
-            _uiState.update {
-                it.copy(
-                    userAltitude = elev,
-                    userAltitudeSource = if (elev != null) "api" else "—"
+    /** Call after runtime location permission is granted so providers (re)start promptly. */
+    fun onLocationPermissionGranted() {
+        startGps()
+    }
+
+    private data class NavMetrics(
+        val remainingM: Double,
+        val bearingToEnd: Double,
+        val nearestIndex: Int
+    )
+
+    private fun computeNavMetrics(lat: Double, lon: Double, track: Track): NavMetrics {
+        val wps = track.waypoints
+        if (wps.isEmpty()) {
+            return NavMetrics(0.0, 0.0, 0)
+        }
+        var nearest = 0
+        var nearestD = Double.MAX_VALUE
+        for (i in wps.indices) {
+            val d = GeoUtils.haversineMeters(lat, lon, wps[i].lat, wps[i].lon)
+            if (d < nearestD) {
+                nearestD = d
+                nearest = i
+            }
+        }
+        // Remaining distance along polyline from nearest point to end
+        var remaining = 0.0
+        if (nearest < wps.lastIndex) {
+            remaining += GeoUtils.haversineMeters(
+                lat, lon, wps[nearest].lat, wps[nearest].lon
+            )
+            for (i in (nearest + 1) until wps.size) {
+                remaining += GeoUtils.haversineMeters(
+                    wps[i - 1].lat, wps[i - 1].lon,
+                    wps[i].lat, wps[i].lon
                 )
+            }
+        } else {
+            remaining = GeoUtils.haversineMeters(
+                lat, lon, wps.last().lat, wps.last().lon
+            )
+        }
+        val end = wps.last()
+        val bearingEnd = GeoUtils.bearingDegrees(lat, lon, end.lat, end.lon)
+        return NavMetrics(remaining, bearingEnd, nearest)
+    }
+
+    /** Apply a saved track on the map and enter live third-person navigation. */
+    fun applySavedTrack(track: Track) {
+        if (track.waypoints.size < 2) return
+        val g = _gpsHud.value
+        val metrics = computeNavMetrics(g.userLat, g.userLon, track)
+        _uiState.update {
+            it.copy(
+                appliedTrack = track,
+                isNavigating = true,
+                selectedPeak = null,
+                selectedTrail = null,
+                distanceToNavEnd = metrics.remainingM,
+                bearingToNavEnd = metrics.bearingToEnd,
+                navProgressIndex = metrics.nearestIndex
+            )
+        }
+        _gpsHud.update {
+            it.copy(
+                distanceToNavEnd = metrics.remainingM,
+                bearingToNavEnd = metrics.bearingToEnd,
+                navProgressIndex = metrics.nearestIndex
+            )
+        }
+    }
+
+    fun applySavedTrackById(trackId: String) {
+        val track = trackRepository.getAllTracks().firstOrNull { it.id == trackId } ?: return
+        applySavedTrack(track)
+    }
+
+    fun stopNavigation() {
+        _uiState.update {
+            it.copy(
+                appliedTrack = null,
+                isNavigating = false,
+                distanceToNavEnd = null,
+                bearingToNavEnd = null,
+                navProgressIndex = 0
+            )
+        }
+        _gpsHud.update {
+            it.copy(distanceToNavEnd = null, bearingToNavEnd = null, navProgressIndex = 0)
+        }
+    }
+
+    /**
+     * Update heading from the device compass (sensor rate).
+     * Used for the my-location marker direction and heading-up map orientation.
+     * 0° (north) is a valid heading — tracked via [MapGpsHudState.hasCompassHeading].
+     */
+    fun updateCompassBearing(azimuth: Float) {
+        val normalized = ((azimuth % 360f) + 360f) % 360f
+        _gpsHud.update {
+            it.copy(userBearing = normalized, hasCompassHeading = true)
+        }
+    }
+
+    private fun fetchElevationForUser(lat: Double, lon: Double) {
+        // Single in-flight DEM fetch — avoid launching one coroutine per GPS tick.
+        if (elevJob?.isActive == true) return
+        elevJob = viewModelScope.launch {
+            val elev = peakRepository.getElevation(lat, lon)
+            val source = if (elev != null) "api" else "—"
+            _gpsHud.update {
+                it.copy(userAltitude = elev ?: it.userAltitude, userAltitudeSource = source)
+            }
+            _uiState.update {
+                it.copy(userAltitude = elev ?: it.userAltitude, userAltitudeSource = source)
             }
         }
     }
@@ -192,7 +524,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isLoadingPeaks = false,
-                        peaksError = "آفلاین — قله‌های قبلی روی نقشه باقی می‌مانند"
+                        peaksError = "No nearby peaks found"
                     )
                 }
                 return@launch
@@ -202,11 +534,13 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     peaks = peaks,
                     isLoadingPeaks = false,
-                    peaksError = if (peaks.isEmpty()) "هیچ قله‌ای نزدیک یافت نشد" else null
+                    peaksError = if (peaks.isEmpty()) "No nearby peaks found" else null
                 )
             }
             enrichPeakElevations(peaks)
         }
+        // Refresh community layer with the same “nearby” intent
+        loadCommunityNearby()
     }
 
     private fun enrichPeakElevations(peaks: List<Peak>) {
@@ -280,6 +614,78 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         loadRouteToPeak(peak)
     }
 
+    /**
+     * Enter live navigation toward a peak: fetch walking route (or straight-line fallback),
+     * store it as [MapUiState.appliedTrack], and show the purple path on the map.
+     */
+    fun startLiveNavToPeak(peak: Peak) {
+        val s = _uiState.value
+        val startLat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
+        val startLon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
+        val dist = GeoUtils.haversineMeters(startLat, startLon, peak.lat, peak.lon)
+        val bearing = GeoUtils.bearingDegrees(startLat, startLon, peak.lat, peak.lon)
+        _uiState.update {
+            it.copy(
+                targetPeak = peak,
+                selectedPeak = null,
+                selectedTrail = null,
+                distanceToTarget = dist,
+                bearingToTarget = bearing,
+                isLoadingRoute = true
+            )
+        }
+        viewModelScope.launch {
+            val routePts = if (startLat != 0.0 || startLon != 0.0) {
+                peakRepository.getWalkingRouteWithOfflineCache(
+                    startLat, startLon, peak.lat, peak.lon
+                )
+            } else null
+
+            val waypoints = if (routePts != null && routePts.size >= 2) {
+                routePts.map {
+                    com.peaks.tracker.data.model.Waypoint(
+                        lat = it.lat,
+                        lon = it.lon
+                    )
+                }
+            } else {
+                // Straight-line fallback so path is always visible in live nav
+                listOf(
+                    com.peaks.tracker.data.model.Waypoint(lat = startLat, lon = startLon),
+                    com.peaks.tracker.data.model.Waypoint(
+                        lat = peak.lat,
+                        lon = peak.lon,
+                        elevation = peak.elevation ?: 0.0
+                    )
+                )
+            }
+            val track = Track(
+                name = peak.name ?: "Destination",
+                peakName = peak.name,
+                waypoints = waypoints
+            )
+            val metrics = computeNavMetrics(s.userLat, s.userLon, track)
+            _uiState.update {
+                it.copy(
+                    targetPeak = peak,
+                    route = routePts ?: emptyList(),
+                    routeDistance = routePts?.let { pts -> computeRouteDistance(pts) } ?: dist,
+                    appliedTrack = track,
+                    isNavigating = true,
+                    isLoadingRoute = false,
+                    distanceToNavEnd = metrics.remainingM,
+                    bearingToNavEnd = metrics.bearingToEnd,
+                    navProgressIndex = metrics.nearestIndex
+                )
+            }
+            routePts?.let {
+                peakRepository.saveRouteForOffline(
+                    "foot", startLat, startLon, peak.lat, peak.lon, it
+                )
+            }
+        }
+    }
+
     fun clearTarget() {
         _uiState.update {
             it.copy(
@@ -294,14 +700,24 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadRouteToPeak(peak: Peak) {
         val s = _uiState.value
+        val g = _gpsHud.value
         // Always use current GPS location if available, fallback to last known
-        val startLat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
-        val startLon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
+        val startLat = if (g.gpsHasFix) g.userLat else s.lastKnownLat
+        val startLon = if (g.gpsHasFix) g.userLon else s.lastKnownLon
         if (startLat == 0.0 && startLon == 0.0) return
-        viewModelScope.launch {
+        routeJob?.cancel()
+        val peakId = peak.id
+        routeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRoute = true) }
             // Use offline-capable route fetching
             val route = peakRepository.getWalkingRouteWithOfflineCache(startLat, startLon, peak.lat, peak.lon)
+            // Ignore stale results if the user selected another peak meanwhile
+            val stillCurrent = _uiState.value.targetPeak?.id == peakId ||
+                _uiState.value.selectedPeak?.id == peakId
+            if (!stillCurrent) {
+                _uiState.update { it.copy(isLoadingRoute = false) }
+                return@launch
+            }
             _uiState.update {
                 it.copy(
                     route = route ?: emptyList(),
@@ -329,8 +745,23 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val startLat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
         val startLon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
         val trailStart = trail.points.firstOrNull() ?: return
+        // Enter live nav when a trail path is chosen on the map
+        val pseudoTrack = Track(
+            name = trail.name ?: "Trail",
+            peakName = peak.name,
+            waypoints = trail.points.map { Waypoint(lat = it.lat, lon = it.lon) }
+        )
+        val metrics = computeNavMetrics(s.userLat, s.userLon, pseudoTrack)
         _uiState.update {
-            it.copy(selectedTrail = trail, targetPeak = peak)
+            it.copy(
+                selectedTrail = trail,
+                targetPeak = peak,
+                appliedTrack = pseudoTrack,
+                isNavigating = true,
+                distanceToNavEnd = metrics.remainingM,
+                bearingToNavEnd = metrics.bearingToEnd,
+                navProgressIndex = metrics.nearestIndex
+            )
         }
         if (startLat != 0.0 || startLon != 0.0) {
             viewModelScope.launch {
@@ -379,11 +810,18 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             val state = _uiState.value
             val results = peakRepository.liveSearch(trimmed, state.userLat, state.userLon)
             val filtered = applyElevationFilter(results, state.minElevationFilter)
+            val err = when {
+                filtered.isNotEmpty() -> null
+                !networkMonitor.isOnline ->
+                    getApplication<Application>().getString(com.peaks.tracker.R.string.t_32eae61947b9)
+                else ->
+                    getApplication<Application>().getString(com.peaks.tracker.R.string.search_no_results)
+            }
             _uiState.update {
                 it.copy(
                     searchResults = filtered,
                     isSearching = false,
-                    searchError = if (filtered.isEmpty()) "نتیجه‌ای یافت نشد" else null
+                    searchError = err
                 )
             }
         }
@@ -433,12 +871,19 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             val results = peakRepository.liveSearch(q, state.userLat, state.userLon)
             val filtered = applyElevationFilter(results, state.minElevationFilter)
             prefs.addSearchHistory(q)
+            val err = when {
+                filtered.isNotEmpty() -> null
+                !networkMonitor.isOnline ->
+                    getApplication<Application>().getString(com.peaks.tracker.R.string.t_32eae61947b9)
+                else ->
+                    getApplication<Application>().getString(com.peaks.tracker.R.string.search_no_results)
+            }
             _uiState.update {
                 it.copy(
                     searchResults = filtered,
                     isSearching = false,
                     searchHistory = prefs.getSearchHistory(),
-                    searchError = if (filtered.isEmpty()) "نتیجه‌ای یافت نشد" else null
+                    searchError = err
                 )
             }
         }
@@ -466,17 +911,19 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startTracking(peakName: String? = null) {
         val s = _uiState.value
+        val g = _gpsHud.value
+        val defaultName = "Track ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}"
         var track = Track(
-            name = if (peakName != null) "مسیر تا $peakName" else "مسیر آزاد",
+            name = peakName?.takeIf { it.isNotBlank() } ?: defaultName,
             peakName = peakName
         )
-        if (s.gpsHasFix) {
+        if (g.gpsHasFix) {
             track = track.withWaypoint(
                 Waypoint(
-                    lat = s.userLat,
-                    lon = s.userLon,
-                    elevation = s.userAltitude ?: 0.0,
-                    source = s.userAltitudeSource
+                    lat = g.userLat,
+                    lon = g.userLon,
+                    elevation = g.userAltitude ?: 0.0,
+                    source = g.userAltitudeSource
                 )
             )
         }
@@ -490,6 +937,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         trackRepository.saveActiveTrack(track)
+        TrackingLocationService.start(getApplication())
     }
 
     private fun addWaypointFromGps(lat: Double, lon: Double, altitude: Double) {
@@ -517,11 +965,13 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopTracking() {
         val track = _uiState.value.currentTrack ?: return
+        val fallbackName =
+            "Track ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(track.startTime))}"
         val completed = track.copy(
             endTime = System.currentTimeMillis(),
-            name = track.peakName?.let { "مسیر تا $it" }
-                ?: "مسیر ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                    .format(Date(track.startTime))}"
+            name = track.peakName?.takeIf { it.isNotBlank() }
+                ?: track.name.takeIf { it.isNotBlank() }
+                ?: fallbackName
         )
         trackRepository.saveTrack(completed)
         _uiState.update {
@@ -535,14 +985,20 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         trackRepository.saveActiveTrack(null)
+        TrackingLocationService.stop(getApplication())
     }
 
     override fun onCleared() {
         super.onCleared()
         searchJob?.cancel()
+        routeJob?.cancel()
+        communityJob?.cancel()
+        elevJob?.cancel()
+        gpsJob?.cancel()
         val track = _uiState.value.currentTrack
         if (track != null) {
             trackRepository.saveActiveTrack(track)
+            // Keep FGS running if recording continues after ViewModel clear (config change).
         }
     }
 }

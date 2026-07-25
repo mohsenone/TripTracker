@@ -1,4 +1,7 @@
 package com.peaks.tracker.ui.peaks
+import com.peaks.tracker.ui.i18n.AppStrings
+import com.peaks.tracker.R
+import androidx.compose.ui.res.stringResource
 
 import android.content.Intent
 import android.net.Uri
@@ -37,10 +40,10 @@ fun PeakInfoScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(peak.name ?: "اطلاعات قله") },
+                title = { Text(peak.name ?: AppStrings.get(R.string.t_d00f4d516d76)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "بازگشت")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, AppStrings.get(R.string.t_a7976da7948a))
                     }
                 },
                 actions = {
@@ -57,9 +60,9 @@ fun PeakInfoScreen(
                             putExtra(Intent.EXTRA_TEXT, text)
                             putExtra(Intent.EXTRA_SUBJECT, peak.name ?: "Peak")
                         }
-                        context.startActivity(Intent.createChooser(intent, "اشتراک قله"))
+                        context.startActivity(Intent.createChooser(intent, AppStrings.get(R.string.t_f8ba42393708)))
                     }) {
-                        Icon(Icons.Filled.Share, "اشتراک", tint = MaterialTheme.colorScheme.onPrimary)
+                        Icon(Icons.Filled.Share, AppStrings.get(R.string.t_2b0e75609877), tint = MaterialTheme.colorScheme.onPrimary)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -93,19 +96,25 @@ fun PeakInfoScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = peak.name ?: "قله",
+                        text = peak.name ?: AppStrings.get(R.string.t_9817d4b7d49a),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold
                     )
                     if (peak.elevation != null) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "${peak.elevation.toInt()} متر از سطح دریا",
+                            text = AppStrings.get(
+                                R.string.fmt_elev_m_asl,
+                                peak.elevation.toInt()
+                            ),
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            "${GeoUtils.metersToFeet(peak.elevation).toInt()} فوت",
+                            AppStrings.get(
+                                R.string.fmt_feet,
+                                GeoUtils.metersToFeet(peak.elevation).toInt()
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                         )
@@ -118,22 +127,25 @@ fun PeakInfoScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        "مشخصات",
+                        AppStrings.get(R.string.t_5615a8ac034e),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(12.dp))
 
-                    DetailRow("نام", peak.name ?: "نامشخص")
+                    DetailRow(AppStrings.get(R.string.t_09b003f0e5e5), peak.name ?: AppStrings.get(R.string.t_264f61d0e11d))
                     if (peak.elevation != null) {
-                        DetailRow("ارتفاع", "${peak.elevation.toInt()} متر")
+                        DetailRow(
+                            AppStrings.get(R.string.t_22d6c3b68ed4),
+                            "${peak.elevation.toInt()} ${AppStrings.get(R.string.unit_m)}"
+                        )
                     }
-                    DetailRow("عرض جغرافیایی", df.format(peak.lat))
-                    DetailRow("طول جغرافیایی", df.format(peak.lon))
-                    DetailRow("DMS عرض", GeoUtils.toDms(peak.lat, isLat = true))
-                    DetailRow("DMS طول", GeoUtils.toDms(peak.lon, isLat = false))
+                    DetailRow(AppStrings.get(R.string.t_08d0f791f0f2), df.format(peak.lat))
+                    DetailRow(AppStrings.get(R.string.t_9c340ed9c04a), df.format(peak.lon))
+                    DetailRow(AppStrings.get(R.string.t_1a299927775c), GeoUtils.toDms(peak.lat, isLat = true))
+                    DetailRow(AppStrings.get(R.string.t_378c29af5bae), GeoUtils.toDms(peak.lon, isLat = false))
                     if (peak.type != null) {
-                        DetailRow("نوع", peak.type)
+                        DetailRow(AppStrings.get(R.string.t_ab0eb5e9a11c), peak.type)
                     }
                     if (peak.wikidata != null) {
                         DetailRow("Wikidata", peak.wikidata)
@@ -146,15 +158,15 @@ fun PeakInfoScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        "طلوع / غروب در این قله",
+                        AppStrings.get(R.string.t_48d49fa9d148),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(8.dp))
-                    DetailRow("طلوع", SunCalculator.formatTime(sunTimes.sunriseMs))
-                    DetailRow("غروب", SunCalculator.formatTime(sunTimes.sunsetMs))
+                    DetailRow(AppStrings.get(R.string.t_0914423571bc), SunCalculator.formatTime(sunTimes.sunriseMs))
+                    DetailRow(AppStrings.get(R.string.t_5e58ee453d2c), SunCalculator.formatTime(sunTimes.sunsetMs))
                     sunTimes.dayLengthMinutes?.let {
-                        DetailRow("طول روز", GeoUtils.formatDurationMinutes(it))
+                        DetailRow(AppStrings.get(R.string.t_ca5221ce8882), GeoUtils.formatDurationMinutes(it))
                     }
                 }
             }
@@ -185,7 +197,7 @@ fun PeakInfoScreen(
                             Icon(Icons.Filled.Language, null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "ویکی‌پدیا",
+                                AppStrings.get(R.string.t_1f95d75983eb),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -221,7 +233,7 @@ fun PeakInfoScreen(
                         Icon(Icons.Filled.Map, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "مشاهده در نقشه",
+                            AppStrings.get(R.string.t_a7ed8ecc197a),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -248,7 +260,7 @@ fun PeakInfoScreen(
             ) {
                 Icon(Icons.Filled.Navigation, null)
                 Spacer(Modifier.width(8.dp))
-                Text("ناوبری در اپ نقشه")
+                Text(AppStrings.get(R.string.t_d24089ae98e1))
             }
         }
     }
