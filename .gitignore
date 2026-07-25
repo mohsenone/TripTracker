@@ -14,3 +14,13 @@ keystore/*.jks
 keystore/*.keystore
 *.jks
 *.keystore
+
+# Build artifacts
+*.bak
+
+# Server runtime files
+server/app/__pycache__/
+server/data/.admin_token
+server/data/.jwt_secret
+server/data/peaks.db
+server/data/uploads/
