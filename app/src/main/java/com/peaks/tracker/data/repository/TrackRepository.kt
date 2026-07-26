@@ -1,102 +1,82 @@
 package com.peaks.tracker.data.repository
 
 import android.content.Context
-import android.util.Log
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.peaks.tracker.data.db.TrackDatabase
+import com.peaks.tracker.data.db.TrackDao
+import com.peaks.tracker.data.model.RoomTrack
 import com.peaks.tracker.data.model.Track
-import com.peaks.tracker.data.util.GpxExporter
+import com.peaks.tracker.data.model.Waypoint
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.sharedIn
+import kotlinx.coroutines.shareIn
+import kotlinx.coroutines.sharing.Eagerly
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
- * Track persistence backed by [TrackDatabase] (SQLite).
- * Migrates legacy SharedPreferences JSON once on first open.
+ * Repository for track persistence.
+ *
+ * Now backed by Room (instead of raw SQLiteOpenHelper).
  */
-class TrackRepository(context: Context) {
-    private val appContext = context.applicationContext
-    private val db = TrackDatabase.get(appContext)
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val gson = Gson()
-    private val lock = Any()
+@Singleton
+class TrackRepository @Inject constructor(
+    private val context: Context,
+    private val scope: CoroutineScope
+) {
+    private val db = TrackDatabase.getInstance(context)
+    private val dao = db.trackDao()
 
-    init {
-        migrateFromPrefsIfNeeded()
-    }
+    /** Expose active track as a cold flow, shared eagerly for multiple collectors. */
+    val activeTrackFlow: Flow<Track?> = dao.getActiveTrack()
+        .map { it?.toDomain() }
+        .shareIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            replay = 1
+        )
 
-    fun saveTrack(track: Track) {
-        synchronized(lock) {
-            // Saved completed tracks are never the "active" recording row.
-            db.upsertTrack(track, isActive = false)
+    /** All completed tracks, as a cold flow shared eagerly. */
+    val allTracksFlow: Flow<List<Track>> = dao.getAllTracks()
+        .map { it.map { it.toDomain() } }
+        .shareIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            replay = 1
+        )
+
+    suspend fun saveActiveTrack(track: Track?) {
+        if (track == null) {
+            dao.clearActiveFlag()
+            return
         }
+        val roomTrack = RoomTrack.fromDomain(track).copy(isActive = true)
+        dao.insert(roomTrack)
     }
 
-    fun getAllTracks(): List<Track> = synchronized(lock) {
-        db.getAllTracks()
+    suspend fun getActiveTrack(): Track? = dao.getActiveTrack()?.toDomain()
+
+    suspend fun saveTrack(track: Track) {
+        val roomTrack = RoomTrack.fromDomain(track).copy(isActive = false)
+        dao.insert(roomTrack)
     }
 
-    fun deleteTrack(trackId: String) {
-        synchronized(lock) {
-            db.deleteTrack(trackId)
-        }
+    suspend fun deleteTrack(trackId: String) {
+        // We need to get the track to delete by id; Room doesn't have a deleteById by default.
+        // We'll load it then delete.
+        val track = dao.getAllTracks().firstOrNull { it.id == trackId }
+        track?.let { dao.delete(it) }
     }
 
-    fun getActiveTrack(): Track? = synchronized(lock) {
-        db.getActiveTrack()
-    }
+    suspend fun getAllTracks(): List<Track> = dao.getAllTracks().map { it.toDomain() }
 
-    fun saveActiveTrack(track: Track?) {
-        synchronized(lock) {
-            db.setActiveTrack(track)
-        }
-    }
+    suspend fun count(): Long = db.query { query("SELECT COUNT(*) FROM tracks") }.single()[0] as Long
 
-    suspend fun importTrackFromGpx(gpxContent: String): Track? = withContext(Dispatchers.IO) {
-        GpxExporter.fromGpx(gpxContent)
-    }
-
-    private fun migrateFromPrefsIfNeeded() {
-        if (prefs.getBoolean(KEY_MIGRATED, false)) return
-        synchronized(lock) {
-            if (prefs.getBoolean(KEY_MIGRATED, false)) return@synchronized
-            try {
-                // Already have SQLite data — just mark migrated.
-                if (db.count() == 0) {
-                    val listJson = prefs.getString(KEY_TRACKS, null)
-                    if (!listJson.isNullOrBlank()) {
-                        val type = object : TypeToken<List<Track>>() {}.type
-                        val tracks: List<Track> = gson.fromJson(listJson, type) ?: emptyList()
-                        for (t in tracks) {
-                            db.upsertTrack(t, isActive = false)
-                        }
-                        Log.i(TAG, "Migrated ${tracks.size} tracks from SharedPreferences")
-                    }
-                    val activeJson = prefs.getString(KEY_ACTIVE, null)
-                    if (!activeJson.isNullOrBlank()) {
-                        try {
-                            val active: Track? = gson.fromJson(activeJson, Track::class.java)
-                            if (active != null) {
-                                db.setActiveTrack(active)
-                            }
-                        } catch (_: Exception) {
-                            // corrupt active track JSON — ignore
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "prefs migration failed", e)
-            } finally {
-                prefs.edit().putBoolean(KEY_MIGRATED, true).apply()
-            }
-        }
-    }
-
-    companion object {
-        private const val TAG = "TrackRepository"
-        private const val PREFS_NAME = "tracks"
-        private const val KEY_TRACKS = "tracks_list"
-        private const val KEY_ACTIVE = "active_track"
-        private const val KEY_MIGRATED = "tracks_sqlite_migrated_v1"
+    /** For testing only – wipe the database. */
+    @VisibleForTesting
+    suspend fun clearAll() {
+        db.clearAllTables()
     }
 }

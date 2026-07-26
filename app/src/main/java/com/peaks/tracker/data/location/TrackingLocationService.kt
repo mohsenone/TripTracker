@@ -83,8 +83,23 @@ class TrackingLocationService : Service() {
         locationJob = scope.launch(Dispatchers.IO) {
             try {
                 val ls = PeaksApplication.from(this@TrackingLocationService).container.locationService
-                ls.getLocationUpdates(2_000L).collect {
-                    // Intentionally no-op: MapViewModel owns track mutations.
+                val repo = PeaksApplication.from(this@TrackingLocationService).container.trackRepository
+                ls.getLocationUpdates(2_000L).collect { status ->
+                    if (status.hasFix) {
+                        // Also update active track so that if UI is dead, we still track
+                        val active = repo.getActiveTrack()
+                        if (active != null) {
+                            val wp = Waypoint(
+                                lat = status.lat,
+                                lon = status.lon,
+                                altitude = status.altitude,
+                                source = "gps",
+                                timestamp = status.timeMs
+                            )
+                            val updated = active.copy(waypoints = active.waypoints + wp)
+                            repo.saveActiveTrack(updated)
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "location hold failed: ${e.message}")
@@ -96,13 +111,32 @@ class TrackingLocationService : Service() {
 
     /**
      * Complete + clear active track so "Stop" in the shade really ends recording.
+     * Also adds a final waypoint from the latest location if available to avoid losing
+     * the last few seconds of GPS data that might only be in memory.
      */
     private fun finalizeActiveTrackFromNotification() {
         try {
             val container = PeaksApplication.from(this).container
             val repo = container.trackRepository
+            val locService = container.locationService
             val active = repo.getActiveTrack()
             if (active != null) {
+                // Optionally add a fresh waypoint from the latest location
+                val lastLoc = locService.getLastStatus() ?: return
+                if (lastLoc.hasFix) {
+                    val lastWpTime = active.waypoints.lastOrNull()?.timestamp ?: 0L
+                    if (lastLoc.timeMs > lastWpTime) {
+                        val wp = Waypoint(
+                            lat = lastLoc.lat,
+                            lon = lastLoc.lon,
+                            altitude = lastLoc.altitude,
+                            source = lastLoc.provider,
+                            timestamp = lastLoc.timeMs
+                        )
+                        val updated = active.copy(waypoints = active.waypoints + wp)
+                        repo.saveActiveTrack(updated) // update in-memory active track
+                    }
+                }
                 val fallbackName =
                     "Track ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(active.startTime))}"
                 val completed = active.copy(

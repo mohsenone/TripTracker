@@ -9,6 +9,9 @@ import com.peaks.tracker.data.repository.PeakRepository
 import com.peaks.tracker.data.repository.TrackRepository
 import com.peaks.tracker.data.sensors.CompassSensor
 import com.peaks.tracker.data.util.PrefsManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -21,9 +24,10 @@ import java.lang.ref.WeakReference
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val prefs: PrefsManager by lazy { PrefsManager(appContext) }
-    val trackRepository: TrackRepository by lazy { TrackRepository(appContext) }
+    val trackRepository: TrackRepository by lazy { TrackRepository(appContext, coroutineScope) }
     val peakRepository: PeakRepository by lazy { PeakRepository(appContext) }
     val communityRepository: CommunityRepository by lazy {
         CommunityRepository(appContext, prefs)

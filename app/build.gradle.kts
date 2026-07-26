@@ -184,6 +184,11 @@ dependencies {
     // Lifecycle
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("androidx.lifecycle:lifecycle-process:2.7.0")
+    // Room components
+    implementation("androidx.room:room-runtime:2.6.1")
+    kapt("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    implementation("androidx.room:room-guava:2.6.1")
 
     // Adivery ads (Iranian ad network) — https://docs.adivery.com/android
     // 4.6.9 keeps API compatible with Banner/configure and avoids kotlin-stdlib 2.1
