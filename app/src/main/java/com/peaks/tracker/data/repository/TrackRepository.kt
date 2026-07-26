@@ -1,6 +1,7 @@
 package com.peaks.tracker.data.repository
 
 import android.content.Context
+import androidx.room.VisibleForTesting
 import com.peaks.tracker.data.db.TrackDatabase
 import com.peaks.tracker.data.db.TrackDao
 import com.peaks.tracker.data.model.RoomTrack
@@ -64,15 +65,18 @@ class TrackRepository @Inject constructor(
     }
 
     suspend fun deleteTrack(trackId: String) {
-        // We need to get the track to delete by id; Room doesn't have a deleteById by default.
-        // We'll load it then delete.
-        val track = dao.getAllTracks().firstOrNull { it.id == trackId }
-        track?.let { dao.delete(it) }
+        dao.deleteById(trackId)
     }
 
     suspend fun getAllTracks(): List<Track> = dao.getAllTracks().map { it.toDomain() }
 
-    suspend fun count(): Long = db.query { query("SELECT COUNT(*) FROM tracks") }.single()[0] as Long
+    suspend fun count(): Long {
+        val cursor = db.openHelper.readableDatabase.rawQuery("SELECT COUNT(*) FROM tracks", null)
+        cursor.moveToFirst()
+        val result = cursor.getLong(0)
+        cursor.close()
+        return result
+    }
 
     /** For testing only – wipe the database. */
     @VisibleForTesting

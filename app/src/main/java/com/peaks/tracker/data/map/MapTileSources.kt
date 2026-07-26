@@ -21,21 +21,6 @@ object MapTileSources {
     private const val FLAG_UA = TileSourcePolicy.FLAG_USER_AGENT_MEANINGFUL
 
     /**
-     * Map.ir (نقشهٔ مپ) raster basemap — Persian labels, good Iran reachability.
-     * Requires [MapIrConfig.API_KEY] via osmdroid additionalHttpRequestProperties.
-     */
-    val MAP_IR: OnlineTileSourceBase = XYTileSource(
-        "MapIr",
-        0,
-        20,
-        256,
-        ".png",
-        arrayOf(MapIrConfig.TILE_BASE),
-        "",
-        TileSourcePolicy(/* maxConcurrent */ 4, BULK_OK or FLAG_UA)
-    )
-
-    /**
      * Esri World Topographic — fast CloudFront CDN when reachable.
      * URL scheme is z/y/x (not OSM z/x/y).
      */
@@ -203,19 +188,16 @@ object MapTileSources {
     val DEFAULT: OnlineTileSourceBase = OSM_FRANCE
 
     /**
-     * Default online basemap for new installs — Map.ir when API key is configured,
-     * otherwise OpenTopoMap (works without a paid key).
+     * Default online basemap for new installs — OpenTopoMap (works without a paid key).
      */
     val DEFAULT_DISPLAY: OnlineTileSourceBase
-        get() = if (MapIrConfig.isConfigured) MAP_IR else OPEN_TOPO_MAP
+        get() = OPEN_TOPO_MAP
 
     /**
      * Styles shown in the map-style picker.
-     * Map.ir only listed when a build-time API key is present.
      */
     val SELECTABLE_STYLES: List<OnlineTileSourceBase>
         get() = buildList {
-            if (MapIrConfig.isConfigured) add(MAP_IR)
             add(OPEN_TOPO_MAP)
             add(ESRI_WORLD_TOPO)
             add(OSM_FRANCE)
@@ -233,7 +215,6 @@ object MapTileSources {
      */
     val DOWNLOAD_CANDIDATES: List<OnlineTileSourceBase> = listOf(
         OSM_FRANCE,      // primary cache key + good Iran reachability
-        MAP_IR,          // Persian basemap when API key works
         OSM_STANDARD,    // extra OSM mirrors
         WIKIMEDIA_MAPS,  // alternate CDN
         OSM_HOT,
@@ -244,7 +225,6 @@ object MapTileSources {
 
     /** Legacy cache names that may still hold tiles from older app versions. */
     val LEGACY_CACHE_SOURCES: List<OnlineTileSourceBase> = listOf(
-        MAP_IR,
         ESRI_WORLD_TOPO,
         OPEN_TOPO_MAP,
         OSM_FRANCE
@@ -260,7 +240,6 @@ object MapTileSources {
     fun displayLabelFa(source: OnlineTileSourceBase): String = displayLabel(source)
 
     fun displayLabel(source: OnlineTileSourceBase): String = when (source.name()) {
-        MAP_IR.name() -> "Map.ir"
         OPEN_TOPO_MAP.name() -> "Topography (contours)"
         ESRI_WORLD_TOPO.name() -> "Esri Topo"
         OSM_FRANCE.name() -> "OSM France"
@@ -276,7 +255,6 @@ object MapTileSources {
     fun displaySubtitleFa(source: OnlineTileSourceBase): String = displaySubtitle(source)
 
     fun displaySubtitle(source: OnlineTileSourceBase): String = when (source.name()) {
-        MAP_IR.name() -> "Persian basemap for Iran"
         OPEN_TOPO_MAP.name() -> "Contour lines — good for hiking"
         ESRI_WORLD_TOPO.name() -> "Fast Esri topo when CDN is open"
         OSM_FRANCE.name() -> "Often reachable from Iran"

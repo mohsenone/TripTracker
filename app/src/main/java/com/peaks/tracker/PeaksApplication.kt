@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import com.adivery.sdk.Adivery
-import com.peaks.tracker.data.map.MapIrConfig
 import com.peaks.tracker.data.util.LocaleHelper
 import com.peaks.tracker.di.AppContainer
 import com.peaks.tracker.ui.ads.AdConfig
@@ -59,18 +58,6 @@ class PeaksApplication : Application() {
             cacheMapTileOvershoot = 3.toShort()
             // Identifying user agent (required by many public tile CDNs).
             userAgentValue = "PeaksTracker/${BuildConfig.VERSION_NAME} ($packageName; outdoor hiking)"
-            // Map.ir requires x-api-key when a build-time key is present.
-            if (MapIrConfig.isConfigured) {
-                additionalHttpRequestProperties[MapIrConfig.HEADER_API_KEY] = MapIrConfig.API_KEY
-                Log.i("MapIr", "osmdroid x-api-key configured for Map.ir tiles")
-            } else {
-                additionalHttpRequestProperties.remove(MapIrConfig.HEADER_API_KEY)
-                Log.w(
-                    "MapIr",
-                    "MAPIR_API_KEY not set — Map.ir basemap/search disabled. " +
-                        "Set env or local.properties MAPIR_API_KEY=…"
-                )
-            }
             // Higher concurrency is fine for Esri CDN; bulk packs use our own OkHttp pool.
             tileDownloadThreads = 4
             tileFileSystemThreads = 4

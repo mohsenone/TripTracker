@@ -58,6 +58,7 @@ import com.peaks.tracker.data.map.MapStyleHelper
 import com.peaks.tracker.data.map.MapTileSources
 import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.ui.theme.ThemeMode
+import com.peaks.tracker.ui.map.HudCorner
 import kotlinx.coroutines.launch
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -667,8 +668,8 @@ fun MapScreen(
                             MapStyleHelper.applyMapStyle(
                                 context = context,
                                 mapView = mv,
-                                preferOfflineMbtiles = preferMbtiles && offlineManager.isMbtilesInstalled(),
-                                mbtilesFile = offlineManager.mbtilesFile(),
+                                preferOfflineMbtiles = preferMbtiles && offlineManager.isMbtilesInstalled,
+                                mbtilesFile = offlineManager.mbtilesFile,
                                 styleName = name
                             )
                         }
@@ -951,23 +952,23 @@ private fun OsmMapView(
     }
 
     // Offline / style / 3D changes update live MapView.
-    LaunchedEffect(
-        preferOfflineMbtiles,
-        terrain3dEnabled,
-        mapStyleName,
-        offlineManager.isMbtilesInstalled()
-    ) {
-        val mv = mapView ?: return@LaunchedEffect
-        val mb = offlineManager.mbtilesFile()
-        MapStyleHelper.applyMapStyle(
-            context = context,
-            mapView = mv,
-            preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
-            mbtilesFile = mb,
-            styleName = mapStyleName
-        )
-        MapStyleHelper.applyTerrain3d(mv, terrain3dEnabled)
-    }
+        LaunchedEffect(
+            preferOfflineMbtiles,
+            terrain3dEnabled,
+            mapStyleName,
+            offlineManager.isMbtilesInstalled
+        ) {
+            val mv = mapView ?: return@LaunchedEffect
+            val mb = offlineManager.mbtilesFile
+            MapStyleHelper.applyMapStyle(
+                context = context,
+                mapView = mv,
+                preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled,
+                mbtilesFile = mb,
+                styleName = mapStyleName
+            )
+            MapStyleHelper.applyTerrain3d(mv, terrain3dEnabled)
+        }
 
     // Structural overlay rebuild only — navProgressIndex intentionally excluded (updates remaining path lightly).
     val overlayKey = remember(
@@ -1070,11 +1071,11 @@ private fun OsmMapView(
             }
         },
         update = { mv ->
-            val mb = offlineManager.mbtilesFile()
+            val mb = offlineManager.mbtilesFile
             MapStyleHelper.applyMapStyle(
                 context = context,
                 mapView = mv,
-                preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
+                preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled,
                 mbtilesFile = mb,
                 styleName = mapStyleName
             )

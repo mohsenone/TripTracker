@@ -331,10 +331,6 @@ class ResumableTileDownloader(
             )
             .header("Accept", "image/*,*/*")
             .get()
-        // Map.ir tiles need x-api-key (also on bulk offline download path).
-        if (url.contains("map.ir", ignoreCase = true) && MapIrConfig.isConfigured) {
-            requestBuilder.header(MapIrConfig.HEADER_API_KEY, MapIrConfig.API_KEY)
-        }
         val request = requestBuilder.build()
 
         return try {

@@ -78,6 +78,7 @@ import com.peaks.tracker.data.map.DownloadState
 import com.peaks.tracker.data.map.CountryMapPack
 import com.peaks.tracker.data.map.OfflineMapManager
 import com.peaks.tracker.data.map.formatBytesFa
+import org.osmdroid.util.BoundingBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -221,9 +222,9 @@ fun OfflineMapsPage(
                 lastMessage = AppStrings.get(R.string.t_714ba5c6a6a2)
             },
             onResume = {
-                downloadingCountryId = offlineManager.resumableCountryId()
+                downloadingCountryId = offlineManager.resumableCountryId
                 lastMessage = AppStrings.get(R.string.t_a0b307072d1e)
-                offlineManager.resumeDownload { success, msg ->
+                offlineManager.resumeDownload(downloadingCountryId!!) { success, msg ->
                     if (success) downloadingCountryId = null
                     bump()
                     lastMessage = msg
@@ -283,7 +284,7 @@ fun OfflineMapsPage(
             },
             onDelete = { pack ->
                 try {
-                    offlineManager.removeCountry(pack)
+                    offlineManager.removeCountry(pack.id)
                     bump()
                     lastMessage = AppStrings.get(R.string.fmt_map_deleted, pack.nameFa)
                 } catch (e: Exception) {
@@ -387,7 +388,13 @@ fun OfflineMapsPage(
                 try {
                     val mv = container.mapViewRef?.get()
                     if (mv != null) {
-                        offlineManager.downloadArea(mv, userLat, userLon)
+                        val bbox = mv.boundingBox
+                        offlineManager.downloadArea(
+                            bounds = BoundingBox(bbox.latNorth, bbox.latSouth, bbox.lonEast, bbox.lonWest),
+                            zoomMin = 0,
+                            zoomMax = 15,
+                            label = "Custom area"
+                        )
                     } else {
                         lastMessage = AppStrings.get(R.string.t_b3a0b0d6fc5c)
                     }

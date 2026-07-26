@@ -138,13 +138,15 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private var lastUiMirrorMs: Long = 0L
 
     init {
-        val activeTrack = trackRepository.getActiveTrack()
-        if (activeTrack != null) {
-            _uiState.update {
-                it.copy(isTracking = true, currentTrack = activeTrack)
+        viewModelScope.launch {
+            val activeTrack = trackRepository.getActiveTrack()
+            if (activeTrack != null) {
+                _uiState.update {
+                    it.copy(isTracking = true, currentTrack = activeTrack)
+                }
+                // Resume FGS if a recording was mid-flight when the process died.
+                TrackingLocationService.start(getApplication())
             }
-            // Resume FGS if a recording was mid-flight when the process died.
-            TrackingLocationService.start(getApplication())
         }
         _uiState.update {
             it.copy(
@@ -251,7 +253,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val title = _uiState.value.communityTrails.find { it.id == trailId }?.title
                     val named = if (!title.isNullOrBlank()) track.copy(name = title) else track
-                    trackRepository.saveTrack(named)
+                    viewModelScope.launch {
+                        trackRepository.saveTrack(named)
+                    }
                     applySavedTrack(named)
                     _uiState.update { it.copy(selectedCommunityTrailId = null) }
                 },
@@ -470,8 +474,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applySavedTrackById(trackId: String) {
-        val track = trackRepository.getAllTracks().firstOrNull { it.id == trackId } ?: return
-        applySavedTrack(track)
+        viewModelScope.launch {
+            val track = trackRepository.getAllTracks().firstOrNull { it.id == trackId } ?: return@launch
+            applySavedTrack(track)
+        }
     }
 
     fun stopNavigation() {
@@ -936,7 +942,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 } ?: s.targetPeak
             )
         }
-        trackRepository.saveActiveTrack(track)
+        viewModelScope.launch {
+            trackRepository.saveActiveTrack(track)
+        }
         TrackingLocationService.start(getApplication())
     }
 
@@ -959,7 +967,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         if (now - lastActiveSaveMs > 5000) {
             lastActiveSaveMs = now
-            trackRepository.saveActiveTrack(updated)
+            viewModelScope.launch {
+                trackRepository.saveActiveTrack(updated)
+            }
         }
     }
 
@@ -973,7 +983,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 ?: track.name.takeIf { it.isNotBlank() }
                 ?: fallbackName
         )
-        trackRepository.saveTrack(completed)
+        viewModelScope.launch {
+            trackRepository.saveTrack(completed)
+        }
         _uiState.update {
             it.copy(
                 isTracking = false,
@@ -984,7 +996,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 bearingToTarget = null
             )
         }
-        trackRepository.saveActiveTrack(null)
+        viewModelScope.launch {
+            trackRepository.saveActiveTrack(null)
+        }
         TrackingLocationService.stop(getApplication())
     }
 
@@ -997,7 +1011,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         gpsJob?.cancel()
         val track = _uiState.value.currentTrack
         if (track != null) {
-            trackRepository.saveActiveTrack(track)
+            viewModelScope.launch {
+                trackRepository.saveActiveTrack(track)
+            }
             // Keep FGS running if recording continues after ViewModel clear (config change).
         }
     }

@@ -15,16 +15,16 @@ interface TrackDao {
     suspend fun insert(track: RoomTrack)
 
     @Query("SELECT * FROM tracks WHERE is_active = 1 LIMIT 1")
-    suspend fun getActive(): RoomTrack?
+    suspend fun getActiveTrack(): RoomTrack?
 
     @Query("SELECT * FROM tracks WHERE is_active = 1 LIMIT 1")
-    fun getActiveTrackFlow(): Flow<RoomTrack?>
+    fun getActiveTrack(): Flow<RoomTrack?>
 
     @Query("SELECT * FROM tracks WHERE is_active = 0 ORDER BY start_time DESC")
-    suspend fun getAll(): List<RoomTrack>
+    suspend fun getAllTracks(): List<RoomTrack>
 
     @Query("SELECT * FROM tracks WHERE is_active = 0 ORDER BY start_time DESC")
-    fun getAllTracksFlow(): Flow<List<RoomTrack>>
+    fun getAllTracks(): Flow<List<RoomTrack>>
 
     @Query("UPDATE tracks SET is_active = 0 WHERE is_active = 1")
     suspend fun clearActiveFlag()
