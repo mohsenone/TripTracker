@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import org.osmdroid.util.GeoPoint
 
@@ -77,6 +78,10 @@ class LocationService(private val context: Context) {
                 replay = 1
             )
     }
+
+    /** Expose as StateFlow for easy access from TrackingLocationService. */
+    val statusFlow: kotlinx.coroutines.flow.StateFlow<GpsStatus> = sharedUpdates
+        .stateIn(shareScope, SharingStarted.WhileSubscribed(5_000), noFixStatus("init"))
 
     /**
      * Location updates. [intervalMs] is accepted for API compatibility; collectors share

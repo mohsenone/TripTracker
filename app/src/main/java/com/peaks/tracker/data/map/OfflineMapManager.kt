@@ -39,7 +39,7 @@ import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
@@ -50,11 +50,28 @@ import kotlin.math.tan
 fun formatBytesFa(bytes: Long): String {
     return when {
         bytes < 1024 -> "${bytes} B"
-        bytes < 1024 * 1024 -> "${(bytes / 1024.0).toString().take(5)} KB"
-        bytes < 1024 * 1024 * 1024 -> "${(bytes / (1024.0 * 1024)).toString().take(5)} MB"
-        else -> "${(bytes / (1024.0 * 1024 * 1024)).toString().take(5)} GB"
+        bytes < 1024 * 1024 -> "$((bytes / 1024.0).toString().take(5)) KB"
+        bytes < 1024 * 1024 * 1024 -> "$((bytes / (1024.0 * 1024)).toString().take(5)) MB"
+        else -> "$((bytes / (1024.0 * 1024 * 1024)).toString().take(5)) GB"
     }
 }
+
+sealed interface ManagedKind {
+    object COUNTRY : ManagedKind
+    object REGION : ManagedKind
+    object TILE_CACHE : ManagedKind
+}
+
+data class ManagedMapEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val sizeBytes: Long,
+    val kind: ManagedKind,
+    val countryId: String? = null,
+    val region: DownloadedRegion? = null,
+    val pack: CountryMapPack? = null
+)
 
 class OfflineMapManager(
     private val context: Context,
@@ -62,7 +79,7 @@ class OfflineMapManager(
     private val scope: CoroutineScope
 ) {
     private val TAG = "OfflineMapManager"
-    private val stateFlow = MutableStateFlow(DownloadState.Idle)
+    private val stateFlow = MutableStateFlow<DownloadState>(DownloadState.Idle)
     val state: StateFlow<DownloadState> = stateFlow.asStateFlow()
 
     private val regionsFlow = MutableStateFlow<List<DownloadedRegion>>(emptyList())
@@ -81,23 +98,6 @@ class OfflineMapManager(
         refreshRegions()
     }
 
-    sealed interface ManagedKind {
-        object COUNTRY : ManagedKind
-        object REGION : ManagedKind
-        object TILE_CACHE : ManagedKind
-    }
-
-    data class ManagedMapEntry(
-        val id: String,
-        val title: String,
-        val subtitle: String,
-        val sizeBytes: Long,
-        val kind: ManagedKind,
-        val countryId: String? = null,
-        val region: DownloadedRegion? = null,
-        val pack: CountryMapPack? = null
-    )
-
     /** Refresh list of downloaded regions from disk + MBTiles packs. */
     fun refreshRegions() {
         scope.launch(Dispatchers.IO) {
@@ -112,8 +112,10 @@ class OfflineMapManager(
                         if (pack != null) {
                             list.add(DownloadedRegion(
                                 id = "pack_$id",
-                                name = pack.nameFa,  // Changed from pack.name to pack.nameFa
-                                bounds = BoundingBox(pack.north, pack.east, pack.south, pack.west),
+                                name = pack.nameFa,
+                                lat = (pack.north + pack.south) / 2,
+                                lon = (pack.east + pack.west) / 2,
+                                radiusMeters = 0.0,
                                 zoomMin = pack.zoomMin,
                                 zoomMax = pack.zoomMax,
                                 tileCount = pack.estimateTileCount(),
@@ -133,7 +135,9 @@ class OfflineMapManager(
                             list.add(DownloadedRegion(
                                 id = "cache_${folder.name}",
                                 name = "Tile Cache: ${folder.name}",
-                                bounds = BoundingBox(90.0, 180.0, -90.0, -180.0), // placeholder
+                                lat = 0.0,
+                                lon = 0.0,
+                                radiusMeters = 0.0,
                                 zoomMin = 0,
                                 zoomMax = 0,
                                 tileCount = 0,
@@ -189,7 +193,7 @@ class OfflineMapManager(
             url = buildTileCacheUrl(bounds, zoomMin, zoomMax),
             totalBytes = estimateTileCount(bounds, zoomMin, zoomMax) * 5000L, // rough estimate
             resumeOffset = 0L,
-            outputFile = File(tileCacheDir, job.id)
+            outputFile = File(tileCacheDir, "region_${UUID.randomUUID()}")
         )
         pendingJobs[job.id] = job
         currentDownload.set(job)
@@ -275,7 +279,7 @@ class OfflineMapManager(
                 input.close()
                 connection.disconnect()
 
-                if (!isActive) return
+                if (!isActive) return@launch
 
                 if (downloaded >= contentLength && contentLength > 0) {
                     // Complete
@@ -284,7 +288,7 @@ class OfflineMapManager(
                         if (!verifyMbtiles(file)) {
                             stateFlow.value = DownloadState.Failed("MBTiles verification failed", job.countryId)
                             file.delete()
-                            return
+                            return@launch
                         }
                     }
                     stateFlow.value = DownloadState.Done(
@@ -332,8 +336,6 @@ class OfflineMapManager(
 
     fun pauseCurrent() {
         currentDownload.get()?.let { job ->
-            // The download loop will naturally pause when isActive becomes false
-            // We just need to update state
             stateFlow.value = DownloadState.Paused(
                 percent = 0,
                 downloadedBytes = 0,
@@ -437,8 +439,6 @@ class OfflineMapManager(
     }
 
     fun pauseDownload() {
-        // The download loop naturally pauses when isActive becomes false
-        // We just update the state to Paused
         currentDownload.get()?.let { job ->
             stateFlow.value = DownloadState.Paused(
                 percent = 0,
@@ -460,7 +460,6 @@ class OfflineMapManager(
 
     fun cancel() {
         currentDownload.get()?.let { job ->
-            // The download will naturally cancel when isActive becomes false
             stateFlow.value = DownloadState.Paused(
                 percent = 0,
                 downloadedBytes = 0,
@@ -504,23 +503,20 @@ class OfflineMapManager(
     }
 
     fun clearTileCache() {
-        tileCacheDir.listFiles()?.forEach { it.deleteRecursively() }
-        refreshRegions()
+        scope.launch(Dispatchers.IO) {
+            tileCacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            refreshRegions()
+        }
     }
 
     fun removeMbtiles() {
-        countryPacksDir.listFiles()?.filter { it.extension == "mbtiles" }?.forEach { it.delete() }
-        refreshRegions()
+        scope.launch(Dispatchers.IO) {
+            countryPacksDir.listFiles()?.forEach { it.delete() }
+            refreshRegions()
+        }
     }
 
     fun downloadArea(bounds: BoundingBox, zoomMin: Int, zoomMax: Int, label: String) {
         startRegionDownload(bounds, zoomMin, zoomMax, label)
     }
-}
-
-private fun File.deleteRecursively() {
-    if (isDirectory) {
-        listFiles()?.forEach { it.deleteRecursively() }
-    }
-    delete()
 }

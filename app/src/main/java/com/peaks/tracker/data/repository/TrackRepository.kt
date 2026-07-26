@@ -1,7 +1,6 @@
 package com.peaks.tracker.data.repository
 
 import android.content.Context
-import androidx.room.VisibleForTesting
 import com.peaks.tracker.data.db.TrackDatabase
 import com.peaks.tracker.data.db.TrackDao
 import com.peaks.tracker.data.model.RoomTrack
@@ -11,19 +10,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.sharedIn
-import kotlinx.coroutines.shareIn
-import kotlinx.coroutines.sharing.Eagerly
-import javax.inject.Inject
-import javax.inject.Singleton
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.SharingStarted
 
 /**
  * Repository for track persistence.
  *
  * Now backed by Room (instead of raw SQLiteOpenHelper).
  */
-@Singleton
-class TrackRepository @Inject constructor(
+class TrackRepository(
     private val context: Context,
     private val scope: CoroutineScope
 ) {
@@ -71,16 +66,14 @@ class TrackRepository @Inject constructor(
     suspend fun getAllTracks(): List<Track> = dao.getAllTracks().map { it.toDomain() }
 
     suspend fun count(): Long {
-        val cursor = db.openHelper.readableDatabase.rawQuery("SELECT COUNT(*) FROM tracks", null)
-        cursor.moveToFirst()
-        val result = cursor.getLong(0)
-        cursor.close()
-        return result
+        return db.openHelper.readableDatabase.query("tracks", arrayOf("COUNT(*) as count"), null, null, null, null, null).use { cursor ->
+            cursor.moveToFirst()
+            cursor.getLong(0)
+        }
     }
 
     /** For testing only – wipe the database. */
-    @VisibleForTesting
-    suspend fun clearAll() {
-        db.clearAllTables()
+    suspend fun clearAllForTest() {
+        db.clearAllTablesForTest()
     }
 }

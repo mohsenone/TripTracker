@@ -17,5 +17,7 @@ data class DownloadedRegion(
     val sizeBytes: Long,
     val downloadedAt: Long = System.currentTimeMillis(),
     /** When set, this region is a full country pack */
-    val countryId: String? = null
+    val countryId: String? = null,
+    /** Kind of region: COUNTRY_PACK, TILE_CACHE, or custom */
+    val kind: String = "CUSTOM"
 )

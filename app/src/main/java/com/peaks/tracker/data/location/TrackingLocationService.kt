@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -19,87 +18,64 @@ import com.peaks.tracker.data.model.Waypoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
-/**
+/** 
  * Foreground location service while a hike track is being recorded.
  *
  * Keeps the process eligible for continuous multi-provider location under Doze / OEM limits.
  * Uses the shared [LocationService] from [AppContainer] (same stack as the map).
  * Waypoint appends still flow through [com.peaks.tracker.ui.map.MapViewModel];
  * this service's job is process priority + user-visible recording state.
- *
  * Notification "Stop" finalizes the active track in the DB so recording truly ends
  * even if the map ViewModel is not alive.
  */
 class TrackingLocationService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(Dispatchers.IO)
     private var locationJob: Job? = null
+
+    private val _isTracking = AtomicBoolean(false)
+    private val _trackingId = AtomicReference<String?>(null)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        ensureChannel()
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                finalizeActiveTrackFromNotification()
-                stopSelfSafely()
-                return START_NOT_STICKY
-            }
+        if (ACTION_STOP == intent?.action) {
+            stopSelfSafely()
+            return START_NOT_STICKY
         }
-
-        val notification = buildNotification(getString(R.string.tracking_notif_body))
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIF_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                )
-            } else {
-                startForeground(NOTIF_ID, notification)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "startForeground failed", e)
+        ensureChannel()
+        startForeground(NOTIF_ID, buildNotification("GPS warming up…"))
+        locationJob = scope.launch {
             try {
-                startForeground(NOTIF_ID, notification)
-            } catch (e2: Exception) {
-                Log.e(TAG, "startForeground fallback failed", e2)
-            }
-        }
+                val container = PeaksApplication.from(this@TrackingLocationService).container
+                val repo = container.trackRepository
+                val locService = container.locationService
+                val statusFlow = locService.statusFlow
 
-        // Hold a collector on the *shared* LocationService so FGS is linked to the
-        // same provider stack as the map (no second multi-provider subscription).
-        locationJob?.cancel()
-        locationJob = scope.launch(Dispatchers.IO) {
-            try {
-                val ls = PeaksApplication.from(this@TrackingLocationService).container.locationService
-                val repo = PeaksApplication.from(this@TrackingLocationService).container.trackRepository
-                ls.getLocationUpdates(2_000L).collect { status ->
-                    if (status.hasFix) {
-                        // Also update active track so that if UI is dead, we still track
-                        val active = repo.getActiveTrack()
-                        if (active != null) {
-                            val wp = Waypoint(
-                                lat = status.lat,
-                                lon = status.lon,
-                                elevation = status.altitude ?: 0.0,
-                                source = "gps",
-                                timestamp = status.timeMs
-                            )
-                            val updated = active.copy(waypoints = active.waypoints + wp)
-                            repo.saveActiveTrack(updated)
-                        }
+                _isTracking.set(true)
+
+                statusFlow.collect { status ->
+                    if (!status.hasFix) return@collect
+                    // Also update active track so that if UI is dead, we still track
+                    val active = repo.getActiveTrack()
+                    if (active != null) {
+                        val wp = Waypoint(
+                            lat = status.lat,
+                            lon = status.lon,
+                            elevation = status.altitude ?: 0.0,
+                            source = "gps",
+                            timestamp = status.timeMs
+                        )
+                        val updated = active.copy(waypoints = active.waypoints + wp)
+                        repo.saveActiveTrack(updated)
                     }
                 }
             } catch (e: Exception) {
@@ -115,7 +91,7 @@ class TrackingLocationService : Service() {
      * Also adds a final waypoint from the latest location if available to avoid losing
      * the last few seconds of GPS data that might only be in memory.
      */
-    private fun finalizeActiveTrackFromNotification() {
+    private suspend fun finalizeActiveTrackFromNotification() {
         try {
             val container = PeaksApplication.from(this).container
             val repo = container.trackRepository

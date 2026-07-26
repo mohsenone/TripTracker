@@ -224,11 +224,9 @@ fun OfflineMapsPage(
             onResume = {
                 downloadingCountryId = offlineManager.resumableCountryId
                 lastMessage = AppStrings.get(R.string.t_a0b307072d1e)
-                offlineManager.resumeDownload(downloadingCountryId!!) { success, msg ->
-                    if (success) downloadingCountryId = null
-                    bump()
-                    lastMessage = msg
-                }
+                offlineManager.resumeDownload(downloadingCountryId!!)
+                bump()
+                lastMessage = AppStrings.get(R.string.t_a0b307072d1e)
             },
             onCancel = {
                 offlineManager.cancel()
@@ -260,21 +258,7 @@ fun OfflineMapsPage(
                         AppStrings.get(R.string.t_16e0be18d925)
                 try {
                     offlineManager.downloadCountry(
-                        pack = pack,
-                        mapView = null,
-                        onComplete = { success, msg ->
-                            downloadingCountryId = null
-                            bump()
-                            lastMessage = msg
-                            if (success) {
-                                try {
-                                    prefs.preferOfflineMbtiles = false
-                                    preferMbtiles = false
-                                } catch (e: Exception) {
-                                    Log.e(TAG, "prefs update failed", e)
-                                }
-                            }
-                        }
+                        pack = pack
                     )
                 } catch (e: Exception) {
                     Log.e(TAG, "downloadCountry failed", e)
@@ -310,8 +294,8 @@ fun OfflineMapsPage(
                         MapStyleHelper.applyMapStyle(
                             context = context,
                             mapView = mv,
-                            preferOfflineMbtiles = preferMbtiles && offlineManager.isMbtilesInstalled(),
-                            mbtilesFile = offlineManager.mbtilesFile(),
+                            preferOfflineMbtiles = preferMbtiles && offlineManager.isMbtilesInstalled,
+                            mbtilesFile = offlineManager.mbtilesFile,
                             styleName = name
                         )
                     }

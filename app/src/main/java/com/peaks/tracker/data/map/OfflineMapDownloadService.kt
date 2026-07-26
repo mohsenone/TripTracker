@@ -104,7 +104,7 @@ class OfflineMapDownloadService : Service() {
 
             manager.state.collectLatest { state ->
                 when (state) {
-                    is OfflineMapManager.DownloadState.Starting -> {
+                    is DownloadState.Starting -> {
                         updateNotification(
                             getString(R.string.download_notif_title),
                             getString(R.string.download_notif_starting),
@@ -112,7 +112,7 @@ class OfflineMapDownloadService : Service() {
                             indeterminate = true
                         )
                     }
-                    is OfflineMapManager.DownloadState.Progress -> {
+                    is DownloadState.Progress -> {
                         val label = state.label.ifBlank {
                             getString(R.string.download_notif_progress, state.percent)
                         }
@@ -123,7 +123,7 @@ class OfflineMapDownloadService : Service() {
                             indeterminate = state.percent <= 0
                         )
                     }
-                    is OfflineMapManager.DownloadState.Paused -> {
+                    is DownloadState.Paused -> {
                         updateNotification(
                             getString(R.string.download_notif_paused_title),
                             getString(R.string.download_notif_paused_body, state.percent),
@@ -134,7 +134,7 @@ class OfflineMapDownloadService : Service() {
                         // Stay in FGS briefly so user can resume from notification; then stop.
                         stopSelfSafely()
                     }
-                    is OfflineMapManager.DownloadState.Done -> {
+                    is DownloadState.Done -> {
                         updateNotification(
                             getString(R.string.download_notif_done_title),
                             state.message.ifBlank { getString(R.string.download_notif_done_body) },
@@ -144,7 +144,7 @@ class OfflineMapDownloadService : Service() {
                         )
                         stopSelfSafely()
                     }
-                    is OfflineMapManager.DownloadState.Failed -> {
+                    is DownloadState.Failed -> {
                         updateNotification(
                             getString(R.string.download_notif_failed_title),
                             state.reason,
@@ -154,7 +154,7 @@ class OfflineMapDownloadService : Service() {
                         )
                         stopSelfSafely()
                     }
-                    OfflineMapManager.DownloadState.Idle -> {
+                    is DownloadState.Idle -> {
                         stopSelfSafely()
                     }
                 }

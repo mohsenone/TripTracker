@@ -2,9 +2,7 @@ package com.peaks.tracker.data.model
 
 import androidx.room.TypeConverter
 import com.google.gson.Gson
-import com.google.reflect.TypeToken
-import java.lang.reflect.Type
-import java.util.List
+import com.google.gson.reflect.TypeToken
 
 /**
  * Room TypeConverters for List<Waypoint> and List<GeoPoint2> stored as JSON.
@@ -19,7 +17,7 @@ class ListConverters {
 
     @TypeConverter
     fun waypointsFromString(value: String?): List<RoomWaypoint> {
-        val type = object : TypeToken<List<RoomWaypoint>>() {}.type
+        val type = TypeToken.getParameterized(List::class.java, RoomWaypoint::class.java).type
         return gson.fromJson(value, type) ?: emptyList()
     }
 
@@ -30,7 +28,7 @@ class ListConverters {
 
     @TypeConverter
     fun geoPointsFromString(value: String?): List<GeoPoint2> {
-        val type = object : TypeToken<List<GeoPoint2>>() {}.type
+        val type = TypeToken.getParameterized(List::class.java, GeoPoint2::class.java).type
         return gson.fromJson(value, type) ?: emptyList()
     }
 }

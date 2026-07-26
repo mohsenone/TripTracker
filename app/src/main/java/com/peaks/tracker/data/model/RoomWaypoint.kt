@@ -10,7 +10,7 @@ data class RoomWaypoint(
     @ColumnInfo(name = "track_id") val trackId: String,
     @ColumnInfo(name = "lat") val lat: Double,
     @ColumnInfo(name = "lon") val lon: Double,
-    @ColumnInfo(name = "altitude") val altitude: Double? = null,
+    @ColumnInfo(name = "elevation") val elevation: Double = 0.0,
     @ColumnInfo(name = "source") val source: String? = null,
     @ColumnInfo(name = "timestamp") val timestamp: Long = 0
 ) {
@@ -18,7 +18,7 @@ data class RoomWaypoint(
         return Waypoint(
             lat = lat,
             lon = lon,
-            altitude = altitude ?: 0.0,
+            elevation = elevation,
             source = source ?: "unknown",
             timestamp = timestamp
         )
@@ -30,7 +30,7 @@ data class RoomWaypoint(
                 trackId = trackId,
                 lat = wp.lat,
                 lon = wp.lon,
-                altitude = wp.altitude,
+                elevation = wp.elevation,
                 source = wp.source,
                 timestamp = wp.timestamp
             )

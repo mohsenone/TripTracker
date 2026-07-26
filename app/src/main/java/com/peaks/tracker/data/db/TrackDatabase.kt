@@ -30,4 +30,10 @@ abstract class TrackDatabase : RoomDatabase() {
             }
         }
     }
+
+    /** For testing only – wipe all tables. */
+    suspend fun clearAllTablesForTest() {
+        openHelper.writableDatabase.delete("waypoints", null, null)
+        openHelper.writableDatabase.delete("tracks", null, null)
+    }
 }

@@ -35,7 +35,7 @@ class AppContainer(context: Context) {
     val locationService: LocationService by lazy { LocationService(appContext) }
     val networkMonitor: NetworkMonitor by lazy { NetworkMonitor(appContext) }
     val offlineMapManager: OfflineMapManager by lazy {
-        OfflineMapManager(appContext, networkMonitor)
+        OfflineMapManager(appContext, networkMonitor, coroutineScope)
     }
     val compassSensor: CompassSensor by lazy { CompassSensor(appContext) }
 

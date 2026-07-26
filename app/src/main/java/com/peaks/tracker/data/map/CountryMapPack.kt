@@ -52,8 +52,8 @@ data class CountryMapPack(
         val xMax = lonToTileX(east, z).coerceIn(0, n - 1)
         val yMin = latToTileY(north, z).coerceIn(0, n - 1)
         val yMax = latToTileY(south, z).coerceIn(0, n - 1)
-        val w = (max(xMin, xMax) - min(xMin, xMax) + 1)
-        val h = (max(yMin, yMax) - min(yMin, yMax) + 1)
+        val w = (maxOf(xMin, xMax) - minOf(xMin, xMax) + 1)
+        val h = (maxOf(yMin, yMax) - minOf(yMin, yMax) + 1)
         return w * h
     }
 
@@ -71,7 +71,7 @@ data class CountryMapPack(
 
     companion object {
         private const val AVG_TILE_BYTES = 5000L
-        private const val MIN_VALID_MBTILES_BYTES = 1024 * 1024 // 1 MB
+        const val MIN_VALID_MBTILES_BYTES = 1024 * 1024 // 1 MB
 
         val ALL_PACKS = listOf(
             CountryMapPack(

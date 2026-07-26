@@ -1056,11 +1056,11 @@ private fun OsmMapView(
                 overlays.add(tapOverlay)
 
                 // Selected basemap + disk cache + 3D rotation (default on)
-                val mb = offlineManager.mbtilesFile()
+                val mb = offlineManager.mbtilesFile
                 MapStyleHelper.applyMapStyle(
                     context = ctx,
                     mapView = this,
-                    preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled(),
+                    preferOfflineMbtiles = preferOfflineMbtiles && offlineManager.isMbtilesInstalled,
                     mbtilesFile = mb,
                     styleName = mapStyleName
                 )

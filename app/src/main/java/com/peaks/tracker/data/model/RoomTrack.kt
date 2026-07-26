@@ -26,20 +26,22 @@ data class RoomTrack(
     @ColumnInfo(name = "is_active")
     val isActive: Boolean = false
 ) {
-    /**
-     * Convert from domain Track (used by UI/ViewModel) to RoomTrack.
-     */
-    fun fromDomain(track: Track): RoomTrack {
-        return copy(
-            id = track.id,
-            name = track.name,
-            peakName = track.peakName,
-            startTime = track.startTime,
-            endTime = track.endTime,
-            waypoints = track.waypoints.map { RoomWaypoint.fromDomain(track.id, it) },
-            trailPoints = track.trailPoints,
-            isActive = false // set explicitly when saving
-        )
+    companion object {
+        /**
+         * Convert from domain Track (used by UI/ViewModel) to RoomTrack.
+         */
+        fun fromDomain(track: Track): RoomTrack {
+            return RoomTrack(
+                id = track.id,
+                name = track.name,
+                peakName = track.peakName,
+                startTime = track.startTime,
+                endTime = track.endTime,
+                waypoints = track.waypoints.map { RoomWaypoint.fromDomain(track.id, it) },
+                trailPoints = track.trailPoints,
+                isActive = false // set explicitly when saving
+            )
+        }
     }
 
     /**
