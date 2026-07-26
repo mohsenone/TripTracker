@@ -56,10 +56,9 @@ fun formatBytesFa(bytes: Long): String {
     }
 }
 
-sealed interface ManagedKind {
-    object COUNTRY : ManagedKind
-    object REGION : ManagedKind
-    object TILE_CACHE : ManagedKind
+enum class ManagedKind {
+    COUNTRY,
+    TILE_CACHE
 }
 
 data class ManagedMapEntry(
@@ -67,7 +66,7 @@ data class ManagedMapEntry(
     val title: String,
     val subtitle: String,
     val sizeBytes: Long,
-    val kind: ManagedKind,
+    val kind: String,
     val countryId: String? = null,
     val region: DownloadedRegion? = null,
     val pack: CountryMapPack? = null
@@ -345,26 +344,7 @@ class OfflineMapManager(
         }
     }
 
-    fun deleteManagedEntry(entry: ManagedMapEntry) {
-        scope.launch(Dispatchers.IO) {
-            try {
-                when (entry.kind) {
-                    ManagedKind.COUNTRY -> entry.pack?.let { pack ->
-                        File(countryPacksDir, "${pack.id}.mbtiles").delete()
-                    }
-                    ManagedKind.REGION -> entry.region?.let { region ->
-                        File(tileCacheDir, region.id).deleteRecursively()
-                    }
-                    ManagedKind.TILE_CACHE -> entry.region?.let { region ->
-                        File(tileCacheDir, region.id).deleteRecursively()
-                    }
-                }
-                refreshRegions()
-            } catch (e: Exception) {
-                Log.e(TAG, "deleteManagedEntry failed", e)
-            }
-        }
-    }
+    
 
     fun isCountryInstalled(pack: CountryMapPack): Boolean {
         val file = File(countryPacksDir, "${pack.id}.mbtiles")
@@ -397,7 +377,7 @@ class OfflineMapManager(
                         title = pack.nameFa,
                         subtitle = pack.description,
                         sizeBytes = file.length(),
-                        kind = ManagedKind.COUNTRY,
+                        kind = "COUNTRY",
                         countryId = id,
                         pack = pack
                     ))
@@ -412,7 +392,7 @@ class OfflineMapManager(
                     title = region.name,
                     subtitle = "Zoom ${region.zoomMin}-${region.zoomMax}",
                     sizeBytes = region.sizeBytes,
-                    kind = ManagedKind.TILE_CACHE,
+                    kind = "TILE_CACHE",
                     region = region
                 ))
             }
@@ -489,13 +469,10 @@ class OfflineMapManager(
 
     fun deleteManaged(entry: ManagedMapEntry) {
         when (entry.kind) {
-            ManagedKind.COUNTRY -> entry.pack?.let { pack ->
+            "COUNTRY" -> entry.pack?.let { pack ->
                 File(countryPacksDir, "${pack.id}.mbtiles").delete()
             }
-            ManagedKind.REGION -> entry.region?.let { region ->
-                File(tileCacheDir, region.id).deleteRecursively()
-            }
-            ManagedKind.TILE_CACHE -> entry.region?.let { region ->
+            "TILE_CACHE" -> entry.region?.let { region ->
                 File(tileCacheDir, region.id).deleteRecursively()
             }
         }

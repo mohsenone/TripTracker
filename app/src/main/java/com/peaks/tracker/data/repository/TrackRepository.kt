@@ -66,9 +66,10 @@ class TrackRepository(
     suspend fun getAllTracks(): List<Track> = dao.getAllTracks().map { it.toDomain() }
 
     suspend fun count(): Long {
-        return db.openHelper.readableDatabase.query("tracks", arrayOf("COUNT(*) as count"), null, null, null, null, null).use { cursor ->
-            cursor.moveToFirst()
-            cursor.getLong(0)
+        return db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM tracks").use { cursor ->
+            if (cursor.moveToFirst()) {
+                cursor.getLong(0)
+            } else 0L
         }
     }
 
