@@ -188,7 +188,7 @@ private fun MyLocationButton(
                 indication = null,
                 onClick = onClick
             )
-            .semantics { contentDescription = contentDescription }
+            .semantics { this.contentDescription = contentDescription }
     ) {
         // Soft outer glow ring
         Box(

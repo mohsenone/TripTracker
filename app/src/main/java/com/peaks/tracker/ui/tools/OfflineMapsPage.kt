@@ -76,7 +76,9 @@ import com.peaks.tracker.data.map.MapStyleHelper
 import com.peaks.tracker.data.map.MapTileSources
 import com.peaks.tracker.data.map.DownloadState
 import com.peaks.tracker.data.map.CountryMapPack
+import com.peaks.tracker.data.map.DownloadedRegion
 import com.peaks.tracker.data.map.OfflineMapManager
+import com.peaks.tracker.data.map.ManagedMapEntry
 import com.peaks.tracker.data.map.formatBytesFa
 import org.osmdroid.util.BoundingBox
 import kotlinx.coroutines.Dispatchers
