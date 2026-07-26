@@ -31,7 +31,7 @@ class TrackRepository @Inject constructor(
     private val dao = db.trackDao()
 
     /** Expose active track as a cold flow, shared eagerly for multiple collectors. */
-    val activeTrackFlow: Flow<Track?> = dao.getActiveTrack()
+    val activeTrackFlow: Flow<Track?> = dao.getActiveTrackFlow()
         .map { it?.toDomain() }
         .shareIn(
             scope = scope,
@@ -40,7 +40,7 @@ class TrackRepository @Inject constructor(
         )
 
     /** All completed tracks, as a cold flow shared eagerly. */
-    val allTracksFlow: Flow<List<Track>> = dao.getAllTracks()
+    val allTracksFlow: Flow<List<Track>> = dao.getAllTracksFlow()
         .map { it.map { it.toDomain() } }
         .shareIn(
             scope = scope,

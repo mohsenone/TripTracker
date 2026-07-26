@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import com.peaks.tracker.MainActivity
 import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.R
+import com.peaks.tracker.data.model.Waypoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,7 +93,7 @@ class TrackingLocationService : Service() {
                             val wp = Waypoint(
                                 lat = status.lat,
                                 lon = status.lon,
-                                altitude = status.altitude,
+                                elevation = status.altitude ?: 0.0,
                                 source = "gps",
                                 timestamp = status.timeMs
                             )
@@ -129,7 +130,7 @@ class TrackingLocationService : Service() {
                         val wp = Waypoint(
                             lat = lastLoc.lat,
                             lon = lastLoc.lon,
-                            altitude = lastLoc.altitude,
+                            elevation = lastLoc.altitude ?: 0.0,
                             source = lastLoc.provider,
                             timestamp = lastLoc.timeMs
                         )

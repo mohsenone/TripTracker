@@ -12,30 +12,8 @@ android {
         applicationId = "com.peaks.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 50
-        versionName = "2.10.9"
-
-        // Map.ir API key: never hardcode in source. Provide via:
-        //   export MAPIR_API_KEY=...   OR  local.properties MAPIR_API_KEY=...  OR  -PMAPIR_API_KEY=...
-        val mapIrFromEnv = System.getenv("MAPIR_API_KEY")?.trim().orEmpty()
-        val mapIrFromProp = (project.findProperty("MAPIR_API_KEY") as String?)?.trim().orEmpty()
-        val mapIrFromLocal = run {
-            val f = rootProject.file("local.properties")
-            if (!f.exists()) return@run ""
-            f.readLines()
-                .map { it.trim() }
-                .firstOrNull { it.startsWith("MAPIR_API_KEY=") }
-                ?.substringAfter("=")
-                ?.trim()
-                ?.trim('"')
-                .orEmpty()
-        }
-        val mapIrKey = listOf(mapIrFromEnv, mapIrFromProp, mapIrFromLocal)
-            .firstOrNull { it.isNotEmpty() }
-            .orEmpty()
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        buildConfigField("String", "MAPIR_API_KEY", "\"$mapIrKey\"")
+        versionCode = 51
+        versionName = "2.11.0"
 
         // Community trails API (Wikiloc-style). Override via env / local.properties / -PPEAKS_API_BASE_URL=
         val peaksApiFromEnv = System.getenv("PEAKS_API_BASE_URL")?.trim().orEmpty()

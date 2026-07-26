@@ -343,12 +343,12 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
             val s = _uiState.value
             val address = withContext(Dispatchers.IO) {
                 try {
-                    val map = ApiClients.mapIrApi.reverse(s.userLat, s.userLon)
-                    (map["address"] as? String)
-                        ?: (map["address_compact"] as? String)
-                        ?: map.entries.firstOrNull { it.key.contains("address", ignoreCase = true) }
-                            ?.value?.toString()
-                        ?: ""
+                    val results = ApiClients.nominatimApi.liveSearch(
+                        q = "${s.userLat},${s.userLon}",
+                        limit = 1,
+                        addressdetails = 1
+                    )
+                    results.firstOrNull()?.displayName ?: ""
                 } catch (_: Exception) {
                     ""
                 }

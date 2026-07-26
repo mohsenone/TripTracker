@@ -146,23 +146,7 @@ class PeakRepository(context: Context) {
         try {
             val results = mutableListOf<Peak>()
 
-            // 1) Map.ir search (Persian / Iran — primary) when API key is configured
-            if (com.peaks.tracker.data.map.MapIrConfig.isConfigured) {
-                try {
-                    val mapIr = ApiClients.mapIrApi.search(text = q)
-                    results += mapIr.value.orEmpty().mapNotNull { it.toPeak() }
-                } catch (_: Exception) {
-                }
-                if (results.size < 5) {
-                    try {
-                        val ac = ApiClients.mapIrApi.autocomplete(text = q)
-                        results += ac.value.orEmpty().mapNotNull { it.toPeak() }
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-
-            // 2) Free-text Nominatim (Iran bias) — fill / international fallback
+            // 1) Free-text Nominatim (Iran bias) — fill / international fallback
             try {
                 results += ApiClients.nominatimApi.liveSearch(
                     q = q,
@@ -175,7 +159,7 @@ class PeakRepository(context: Context) {
             } catch (_: Exception) {
             }
 
-            // 3) Worldwide free-text if still thin
+            // 2) Worldwide free-text if still thin
             if (results.size < 3) {
                 try {
                     results += ApiClients.nominatimApi.liveSearch(
@@ -189,7 +173,7 @@ class PeakRepository(context: Context) {
                 }
             }
 
-            // 4) One peak-biased Nominatim query only when still thin
+            // 3) One peak-biased Nominatim query only when still thin
             if (results.size < 4) {
                 val suffix = if (q.any { it in '\u0600'..'\u06FF' }) "قله" else "peak"
                 try {
@@ -322,26 +306,7 @@ class PeakRepository(context: Context) {
 
         val coords = "$startLon,$startLat;$endLon,$endLat"
 
-        // 1) Map.ir routing (Iran road network)
-        try {
-            val mapProfile = ApiClients.mapIrProfile(profile)
-            val resp = ApiClients.mapIrApi.getRoute(mapProfile, coords)
-            if (resp.code.equals("Ok", ignoreCase = true) && resp.routes?.isNotEmpty() == true) {
-                val geom = resp.routes[0].geometry?.coordinates
-                if (geom != null) {
-                    val route = geom.mapNotNull { pair ->
-                        if (pair.size >= 2) GeoPoint2(pair[1], pair[0]) else null
-                    }
-                    if (route.isNotEmpty()) {
-                        putToCache(key, route, ttlMinutes = 10)
-                        return@withContext route
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        // 2) Public OSRM fallback
+        // Public OSRM
         try {
             val resp = ApiClients.osrmApi.getRoute(profile, coords)
             if (resp.code == "Ok" && resp.routes?.isNotEmpty() == true) {
@@ -531,33 +496,31 @@ class PeakRepository(context: Context) {
             val missingIndices = mutableListOf<Int>()
             val missingPoints = mutableListOf<Pair<Double, Double>>()
 
-            points.forEachIndexed { index, p ->
+            for ((i, p) in points.withIndex()) {
                 val key = "elev:${locationKey(p.first, p.second, 4)}"
-                val cached = getFromCache<Double?>(key)
-                if (cached != null) {
-                    results[index] = cached
-                } else {
-                    missingIndices.add(index)
-                    missingPoints.add(p)
-                }
+                getFromCache<Double?>(key)?.let { results[i] = it }
+                    ?: run {
+                        missingIndices.add(i)
+                        missingPoints.add(p)
+                    }
             }
 
             if (missingPoints.isNotEmpty()) {
                 try {
-                    val locs = ApiClients.encodeLocations(missingPoints)
-                    val response = ApiClients.elevationApi.getElevation(locs)
-                    val elevs = response.results.map { it.elevation }
-
-                    missingIndices.forEachIndexed { i, originalIndex ->
-                        val elev = elevs.getOrNull(i)
-                        results[originalIndex] = elev
-                        val mp = missingPoints[i]
-                        putToCache("elev:${locationKey(mp.first, mp.second, 4)}", elev, ttlMinutes = 30)
+                    val response = ApiClients.elevationApi.getElevation(
+                        ApiClients.encodeLocations(missingPoints)
+                    )
+                    for ((j, elev) in response.results.withIndex()) {
+                        val idx = missingIndices[j]
+                        results[idx] = elev.elevation
+                        val key = "elev:${locationKey(missingPoints[j].first, missingPoints[j].second, 4)}"
+                        putToCache(key, elev.elevation, ttlMinutes = 30)
                     }
                 } catch (_: Exception) {
-                    // leave as null
+                    // leave missing as null
                 }
             }
+
             results
         }
 }

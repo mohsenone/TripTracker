@@ -12,8 +12,8 @@ import org.osmdroid.views.overlay.gestures.RotationGestureOverlay
 import java.io.File
 
 /**
- * Map style helper — applies user-selected basemap (Map.ir, topo, street, satellite, …).
- * Default display: Map.ir. Offline MBTiles override when preferred.
+ * Map style helper — applies user-selected basemap (topo, street, satellite, dark, …).
+ * Default display: OpenTopoMap. Offline MBTiles override when preferred.
  * App dark theme does NOT force map tiles; user may pick Carto Dark explicitly.
  */
 object MapStyleHelper {

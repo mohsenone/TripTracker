@@ -228,17 +228,17 @@ class WalkieTalkieEngine(
                     encoding,
                     bufSize
                 )
-                if (state != AudioRecord.STATE_INITIALIZED) {
+                if (record?.state != AudioRecord.STATE_INITIALIZED) {
                     _status.value = "Microphone not ready"
                     _talking.value = false
                     return@launch
                 }
-                startRecording()
+                record?.startRecording()
                 val pcm = ShortArray(bufSize / 2)
                 sendSocket = DatagramSocket()
                 val addr = InetAddress.getByName(ip!!)
                 val pin = pinRef.get()
-                while (isActive && !stopTask.get() && _talking.value) {
+                while (isActive && !stopTalk.get() && _talking.value) {
                     val n = record.read(pcm, 0, pcm.size)
                     if (n > 0) {
                         val plain = ByteArray(n * 2)
@@ -266,8 +266,8 @@ class WalkieTalkieEngine(
                 _status.value = "Send error: ${e.message}"
             } finally {
                 try {
-                    resource?.stop()
-                    resource?.release()
+                    record?.stop()
+                    record?.release()
                 } catch (_: Exception) {
                 }
                 _talking.value = false
@@ -295,8 +295,8 @@ class WalkieTalkieEngine(
             val ciphertext = cipher.doFinal(plaintext)
             // Combine nonce + ciphertext
             val output = ByteArray(nonceLength + ciphertext.size)
-            System.arraycopy(nonce, 0, output, 0, nonce.length)
-            System.arraycopy(ciphertext, 0, output, nonce.length, ciphertext.size)
+            System.arraycopy(nonce, 0, output, 0, nonceLength)
+            System.arraycopy(ciphertext, 0, output, nonceLength, ciphertext.size)
             return output
         } catch (e: Exception) {
             throw RuntimeException("Failed to encrypt", e)

@@ -18,13 +18,13 @@ interface TrackDao {
     suspend fun getActiveTrack(): RoomTrack?
 
     @Query("SELECT * FROM tracks WHERE is_active = 1 LIMIT 1")
-    fun getActiveTrack(): Flow<RoomTrack?>
+    fun getActiveTrackFlow(): Flow<RoomTrack?>
 
     @Query("SELECT * FROM tracks WHERE is_active = 0 ORDER BY start_time DESC")
     suspend fun getAllTracks(): List<RoomTrack>
 
     @Query("SELECT * FROM tracks WHERE is_active = 0 ORDER BY start_time DESC")
-    fun getAllTracks(): Flow<List<RoomTrack>>
+    fun getAllTracksFlow(): Flow<List<RoomTrack>>
 
     @Query("UPDATE tracks SET is_active = 0 WHERE is_active = 1")
     suspend fun clearActiveFlag()
