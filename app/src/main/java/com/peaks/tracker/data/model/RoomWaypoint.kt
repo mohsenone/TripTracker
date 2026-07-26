@@ -1,24 +1,19 @@
 package com.peaks.tracker.data.model
 
-import androidx.room.ColumnInfo:room? Not needed.
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
 
+@Entity(tableName = "waypoints")
 data class RoomWaypoint(
-    val lat: Double,
-    val lon: Double,
-    val altitude: Double? = null,
-    val source: String? = null,
-    val timestamp: Long = 0
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "track_id") val trackId: String,
+    @ColumnInfo(name = "lat") val lat: Double,
+    @ColumnInfo(name = "lon") val lon: Double,
+    @ColumnInfo(name = "altitude") val altitude: Double? = null,
+    @ColumnInfo(name = "source") val source: String? = null,
+    @ColumnInfo(name = "timestamp") val timestamp: Long = 0
 ) {
-    fun fromDomain(wp: Waypoint): RoomWaypoint {
-        return copy(
-            lat = wp.lat,
-            lon = wp.lon,
-            altitude = wp.altitude,
-            source = wp.source,
-            timestamp = wp.timestamp
-        )
-    }
-
     fun toDomain(): Waypoint {
         return Waypoint(
             lat = lat,
@@ -27,5 +22,18 @@ data class RoomWaypoint(
             source = source ?: "unknown",
             timestamp = timestamp
         )
+    }
+
+    companion object {
+        fun fromDomain(trackId: String, wp: Waypoint): RoomWaypoint {
+            return RoomWaypoint(
+                trackId = trackId,
+                lat = wp.lat,
+                lon = wp.lon,
+                altitude = wp.altitude,
+                source = wp.source,
+                timestamp = wp.timestamp
+            )
+        }
     }
 }

@@ -5,12 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.util.GpxExporter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 
 data class TrackingListState(
@@ -28,17 +30,21 @@ class TrackingViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun loadTracks() {
-        _state.value = _state.value.copy(isLoading = true)
-        val tracks = trackRepository.getAllTracks()
-        _state.value = TrackingListState(
-            tracks = tracks.sortedByDescending { it.startTime },
-            isLoading = false
-        )
+        viewModelScope.launch {
+            _state.value = _state.value.copy(isLoading = true)
+            val tracks = trackRepository.getAllTracks()
+            _state.value = TrackingListState(
+                tracks = tracks.sortedByDescending { it.startTime },
+                isLoading = false
+            )
+        }
     }
 
     fun deleteTrack(trackId: String) {
-        trackRepository.deleteTrack(trackId)
-        loadTracks()
+        viewModelScope.launch {
+            trackRepository.deleteTrack(trackId)
+            loadTracks()
+        }
     }
 
     fun buildGpxShareIntent(track: Track): Intent? {
@@ -72,8 +78,10 @@ class TrackingViewModel(application: Application) : AndroidViewModel(application
     /** @return true if import succeeded and track was saved */
     fun importTrackFromGpx(gpxContent: String): Boolean {
         val track = GpxExporter.fromGpx(gpxContent) ?: return false
-        trackRepository.saveTrack(track)
-        loadTracks()
+        viewModelScope.launch {
+            trackRepository.saveTrack(track)
+            loadTracks()
+        }
         return true
     }
 }

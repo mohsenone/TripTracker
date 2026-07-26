@@ -290,7 +290,7 @@ class WalkieTalkieEngine(
         secure.nextBytes(nonce)
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val spec = new GCMParameterSpec((tagLength * 8).toInt(), nonce)
+            val spec = GCMParameterSpec((tagLength * 8).toInt(), nonce)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey, spec)
             val ciphertext = cipher.doFinal(plaintext)
             // Combine nonce + ciphertext
@@ -307,7 +307,7 @@ class WalkieTalkieEngine(
         val secretKey = deriveKey(pin)
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val spec = new GCMParameterSpec((tagLength * 8).toInt(), nonce)
+            val spec = GCMParameterSpec((tagLength * 8).toInt(), nonce)
             cipher.init(Cipher.DECRYPT_MODE, secretKey, spec)
             return cipher.doFinal(ciphertextWithTag)
         } catch (e: Exception) {

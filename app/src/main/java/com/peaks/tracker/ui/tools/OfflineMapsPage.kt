@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
@@ -73,6 +74,8 @@ import com.peaks.tracker.BuildConfig
 import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.data.map.MapStyleHelper
 import com.peaks.tracker.data.map.MapTileSources
+import com.peaks.tracker.data.map.DownloadState
+import com.peaks.tracker.data.map.CountryMapPack
 import com.peaks.tracker.data.map.OfflineMapManager
 import com.peaks.tracker.data.map.formatBytesFa
 import kotlinx.coroutines.Dispatchers
@@ -142,11 +145,11 @@ fun OfflineMapsPage(
     // Restore downloadingCountryId from paused/progress state after process death.
     LaunchedEffect(downloadState) {
         when (val ds = downloadState) {
-            is OfflineMapManager.DownloadState.Progress ->
+            is DownloadState.Progress ->
                 if (ds.countryId != null) downloadingCountryId = ds.countryId
-            is OfflineMapManager.DownloadState.Paused ->
+            is DownloadState.Paused ->
                 if (ds.countryId != null) downloadingCountryId = ds.countryId
-            is OfflineMapManager.DownloadState.Starting -> Unit
+            is DownloadState.Starting -> Unit
             else -> Unit
         }
     }
@@ -175,11 +178,11 @@ fun OfflineMapsPage(
 
     LaunchedEffect(downloadState) {
         when (downloadState) {
-            is OfflineMapManager.DownloadState.Done -> {
+            is DownloadState.Done -> {
                 delay(8_000)
                 offlineManager.reset()
             }
-            is OfflineMapManager.DownloadState.Failed -> {
+            is DownloadState.Failed -> {
                 // Keep Failed visible longer so user can tap resume; don't wipe pending job.
                 delay(20_000)
                 if (offlineManager.hasResumableJob()) {
@@ -192,8 +195,8 @@ fun OfflineMapsPage(
         }
     }
 
-    val isDownloadingNow = downloadState is OfflineMapManager.DownloadState.Starting ||
-        downloadState is OfflineMapManager.DownloadState.Progress
+    val isDownloadingNow = downloadState is DownloadState.Starting ||
+        downloadState is DownloadState.Progress
 
     fun bump() {
         refreshTick++
@@ -451,17 +454,17 @@ private fun HeaderCard() {
 
 @Composable
 private fun CountryPacksCard(
-    packs: List<OfflineMapManager.CountryMapPack>,
+    packs: List<CountryMapPack>,
     offlineManager: OfflineMapManager,
-    downloadState: OfflineMapManager.DownloadState,
+    downloadState: DownloadState,
     downloadingCountryId: String?,
     refreshTick: Int,
-    onDownload: (OfflineMapManager.CountryMapPack) -> Unit,
-    onDelete: (OfflineMapManager.CountryMapPack) -> Unit
+    onDownload: (CountryMapPack) -> Unit,
+    onDelete: (CountryMapPack) -> Unit
 ) {
     val activeCountryId = when (downloadState) {
-        is OfflineMapManager.DownloadState.Progress -> downloadState.countryId
-        is OfflineMapManager.DownloadState.Starting -> downloadingCountryId
+        is DownloadState.Progress -> downloadState.countryId
+        is DownloadState.Starting -> downloadingCountryId
         else -> null
     }
 
@@ -554,7 +557,7 @@ private fun CountryPacksCard(
                                 val isDownloading =
                                     downloadingCountryId == pack.id || activeCountryId == pack.id
                                 val rowProgress =
-                                    if (isDownloading && downloadState is OfflineMapManager.DownloadState.Progress) {
+                                    if (isDownloading && downloadState is DownloadState.Progress) {
                                         downloadState
                                     } else {
                                         null
@@ -579,11 +582,11 @@ private fun CountryPacksCard(
 
 @Composable
 private fun CountryMapPackRow(
-    pack: OfflineMapManager.CountryMapPack,
+    pack: CountryMapPack,
     installed: Boolean,
     sizeBytes: Long,
     isDownloading: Boolean,
-    progress: OfflineMapManager.DownloadState.Progress?,
+    progress: DownloadState.Progress?,
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -710,15 +713,15 @@ private fun CountryMapPackRow(
  */
 @Composable
 private fun DownloadProgressPanel(
-    downloadState: OfflineMapManager.DownloadState,
+    downloadState: DownloadState,
     downloadingCountryId: String?,
-    countryPacks: List<OfflineMapManager.CountryMapPack>,
+    countryPacks: List<CountryMapPack>,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
     onCancel: () -> Unit = {}
 ) {
     when (val ds = downloadState) {
-        is OfflineMapManager.DownloadState.Starting -> {
+        is DownloadState.Starting -> {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF00897B).copy(alpha = 0.15f))
@@ -752,7 +755,7 @@ private fun DownloadProgressPanel(
                 }
             }
         }
-        is OfflineMapManager.DownloadState.Progress -> {
+        is DownloadState.Progress -> {
             val name = countryPacks.find { it.id == ds.countryId }?.nameFa
                 ?: countryPacks.find { it.id == downloadingCountryId }?.nameFa
                 ?: AppStrings.get(R.string.t_39ab91bd579d)
@@ -843,7 +846,7 @@ private fun DownloadProgressPanel(
                 }
             }
         }
-        is OfflineMapManager.DownloadState.Paused -> {
+        is DownloadState.Paused -> {
             val name = countryPacks.find { it.id == ds.countryId }?.nameFa
                 ?: countryPacks.find { it.id == downloadingCountryId }?.nameFa
                 ?: AppStrings.get(R.string.t_39ab91bd579d)
@@ -896,7 +899,7 @@ private fun DownloadProgressPanel(
                 }
             }
         }
-        is OfflineMapManager.DownloadState.Done -> {
+        is DownloadState.Done -> {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF2E7D32).copy(alpha = 0.15f))
@@ -930,7 +933,7 @@ private fun DownloadProgressPanel(
                 }
             }
         }
-        is OfflineMapManager.DownloadState.Failed -> {
+        is DownloadState.Failed -> {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFFE53935).copy(alpha = 0.12f))
@@ -1048,7 +1051,7 @@ private fun ManagedMapsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                managedMaps.forEach { entry ->
+                managedMaps.forEach { entry: OfflineMapManager.ManagedMapEntry ->
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)

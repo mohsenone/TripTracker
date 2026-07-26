@@ -50,6 +50,19 @@ import kotlin.math.sin
  * Optional floating map widgets. Compact, glass-style readouts + redesigned
  * location button and compass rose with north marker.
  */
+
+/** Screen corner for HUD widgets. */
+enum class HudCorner(val key: String) {
+    TOP_START("top_start"),
+    TOP_END("top_end"),
+    BOTTOM_START("bottom_start"),
+    BOTTOM_END("bottom_end");
+
+    companion object {
+        fun fromKey(key: String): HudCorner = values().firstOrNull { it.key == key } ?: BOTTOM_END
+    }
+}
+
 @Composable
 fun MapHudWidgets(
     showCompass: Boolean,
@@ -196,6 +209,7 @@ private fun MyLocationButton(
 @Composable
 private fun CompassRoseWidget(
     degrees: Float,
+    contentDescription: String, // Description like "Compass, 45 degrees"
     modifier: Modifier = Modifier
 ) {
     val surface = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
@@ -206,7 +220,7 @@ private fun CompassRoseWidget(
     Box(
         modifier = modifier
             .semantics { 
-                this.contentDescription = "Compass showing ${((degrees % 360f) + 360f).toInt() % 360} degrees"
+                this.contentDescription = contentDescription
             }
             .shadow(5.dp, CircleShape)
             .clip(CircleShape)
@@ -214,31 +228,86 @@ private fun CompassRoseWidget(
             .border(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        // ... existing canvas drawing code ...
+        Canvas(Modifier.fillMaxSize().padding(6.dp)) {
+            val c = size.center
+            val r = size.minDimension / 2f
+
+            // Outer ring
+            drawCircle(
+                color = Color(0x331E88E5),
+                radius = r,
+                center = c,
+                style = Stroke(width = 3f)
+            )
+
+            // Rotate dial so that north (0°) of the dial points to world north.
+            // Device heading = degrees clockwise from north → rotate dial by -degrees.
+            rotate(degrees = -degrees, pivot = c) {
+                // Cardinal ticks
+                for (i in 0 until 36) {
+                    val a = Math.toRadians(i * 10.0)
+                    val major = i % 9 == 0
+                    val outer = r * 0.92f
+                    val inner = if (major) r * 0.72f else r * 0.82f
+                    val sx = c.x + cos(a - Math.PI / 2).toFloat() * outer
+                    val sy = c.y + sin(a - Math.PI / 2).toFloat() * outer
+                    val ex = c.x + cos(a - Math.PI / 2).toFloat() * inner
+                    val ey = c.y + sin(a - Math.PI / 2).toFloat() * inner
+                    drawLine(
+                        color = if (major) onSurface.copy(alpha = 0.55f) else tick,
+                        start = Offset(sx, sy),
+                        end = Offset(ex, ey),
+                        strokeWidth = if (major) 2.4f else 1.2f,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // North needle (red triangle pointing up = north on dial)
+                val needle = Path().apply {
+                    moveTo(c.x, c.y - r * 0.68f)
+                    lineTo(c.x - r * 0.12f, c.y + r * 0.08f)
+                    lineTo(c.x + r * 0.12f, c.y + r * 0.08f)
+                    close()
+                }
+                drawPath(needle, northRed)
+
+                // South stub
+                val south = Path().apply {
+                    moveTo(c.x, c.y + r * 0.55f)
+                    lineTo(c.x - r * 0.09f, c.y - r * 0.02f)
+                    lineTo(c.x + r * 0.09f, c.y - r * 0.02f)
+                    close()
+                }
+                drawPath(south, onSurface.copy(alpha = 0.35f))
+            }
+
+            // Fixed hub
+            drawCircle(color = onSurface.copy(alpha = 0.9f), radius = 5f, center = c)
+            drawCircle(color = surface, radius = 2.5f, center = c)
+        }
+
+        // Fixed "N" badge at top of widget (screen-north cue)
+        Text(
+            text = "N",
+            color = northRed,
+            fontWeight = FontWeight.Black,
+            fontSize = 11.sp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 4.dp)
+        )
+
+        // Degree readout
+        Text(
+            text = "${((degrees % 360f) + 360f).toInt() % 360}°",
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            color = onSurface,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 6.dp)
+        )
     }
-
-    // Fixed “N” badge at top of widget (screen-north cue)
-    Text(
-        text = "N",
-        color = northRed,
-        fontWeight = FontWeight.Black,
-        fontSize = 11.sp,
-        modifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 4.dp)
-    )
-
-    // Degree readout
-    Text(
-        text = "${((degrees % 360f) + 360f).toInt() % 360}°",
-        fontWeight = FontWeight.Bold,
-        fontSize = 11.sp,
-        color = onSurface,
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .padding(bottom = 6.dp)
-    )
-}
 }
 
 @Composable

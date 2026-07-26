@@ -4,9 +4,13 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
+import com.peaks.tracker.data.model.ListConverters
 import com.peaks.tracker.data.model.RoomTrack
+import com.peaks.tracker.data.model.RoomWaypoint
 
-@Database(entities = [RoomTrack::class], version = 1, exportSchema = false)
+@Database(entities = [RoomTrack::class, RoomWaypoint::class], version = 1, exportSchema = false)
+@TypeConverters(ListConverters::class)
 abstract class TrackDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
 

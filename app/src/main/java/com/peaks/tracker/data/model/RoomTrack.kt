@@ -15,14 +15,15 @@ data class RoomTrack(
     @PrimaryKey val id: String,
     val name: String,
     @ColumnInfo(name = "peak_name") val peakName: String?,
-    val startTime: Long,
-    val endTime: Long?,
+    @ColumnInfo(name = "start_time") val startTime: Long,
+    @ColumnInfo(name = "end_time") val endTime: Long?,
     @ColumnInfo(name = "waypoints_json")
-    @TypeConverters(WaypointListConverter::class)
+    @TypeConverters(ListConverters::class)
     val waypoints: List<RoomWaypoint> = emptyList(),
     @ColumnInfo(name = "trail_points_json")
-    @TypeConverters(GeoPointListConverter::class)
+    @TypeConverters(ListConverters::class)
     val trailPoints: List<GeoPoint2> = emptyList(),
+    @ColumnInfo(name = "is_active")
     val isActive: Boolean = false
 ) {
     /**
@@ -35,7 +36,7 @@ data class RoomTrack(
             peakName = track.peakName,
             startTime = track.startTime,
             endTime = track.endTime,
-            waypoints = track.waypoints.map { RoomWaypoint.fromDomain(it) },
+            waypoints = track.waypoints.map { RoomWaypoint.fromDomain(track.id, it) },
             trailPoints = track.trailPoints,
             isActive = false // set explicitly when saving
         )
