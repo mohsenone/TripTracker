@@ -79,6 +79,7 @@ import com.peaks.tracker.data.map.CountryMapPack
 import com.peaks.tracker.data.map.DownloadedRegion
 import com.peaks.tracker.data.map.OfflineMapManager
 import com.peaks.tracker.data.map.ManagedMapEntry
+import com.peaks.tracker.data.map.ManagedKind
 import com.peaks.tracker.data.map.formatBytesFa
 import org.osmdroid.util.BoundingBox
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +159,7 @@ fun OfflineMapsPage(
     }
 
     // Heavy disk walks off the main thread so opening this page cannot ANR/crash.
-    var managedMaps by remember { mutableStateOf<List<OfflineMapManager.ManagedMapEntry>>(emptyList()) }
+    var managedMaps by remember { mutableStateOf<List<ManagedMapEntry>>(emptyList()) }
     var totalSizeBytes by remember { mutableStateOf(0L) }
     var storageLoading by remember { mutableStateOf(true) }
 
@@ -171,7 +172,7 @@ fun OfflineMapsPage(
                 maps to size
             } catch (e: Exception) {
                 Log.e(TAG, "listManagedMaps failed", e)
-                emptyList<OfflineMapManager.ManagedMapEntry>() to 0L
+                emptyList<ManagedMapEntry>() to 0L
             }
         }
         managedMaps = result.first
@@ -1010,10 +1011,10 @@ private fun ToggleCard(
 
 @Composable
 private fun ManagedMapsCard(
-    managedMaps: List<OfflineMapManager.ManagedMapEntry>,
+    managedMaps: List<ManagedMapEntry>,
     totalSizeBytes: Long,
     loading: Boolean,
-    onDelete: (OfflineMapManager.ManagedMapEntry) -> Unit,
+    onDelete: (ManagedMapEntry) -> Unit,
     onClearAll: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -1044,7 +1045,7 @@ private fun ManagedMapsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                managedMaps.forEach { entry: OfflineMapManager.ManagedMapEntry ->
+                managedMaps.forEach { entry: ManagedMapEntry ->
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -1058,9 +1059,9 @@ private fun ManagedMapsCard(
                         ) {
                             Icon(
                                 when (entry.kind) {
-                                    OfflineMapManager.ManagedKind.COUNTRY -> Icons.Filled.Map
-                                    OfflineMapManager.ManagedKind.REGION -> Icons.Filled.Place
-                                    OfflineMapManager.ManagedKind.TILE_CACHE -> Icons.Filled.Storage
+                                    "COUNTRY" -> Icons.Filled.Map
+                                    "TILE_CACHE" -> Icons.Filled.Storage
+                                    else -> Icons.Filled.Place
                                 },
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
