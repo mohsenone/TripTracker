@@ -26,6 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
@@ -379,43 +382,114 @@ fun MapScreen(
                         label = AppStrings.get(R.string.t_4af20679e368)
                     ) { closeDrawerThen(onCycleTheme) }
 
-                    // All tools live on the main menu (Tools hub removed).
+                    // All tools live on the main menu, grouped into categories.
                     DrawerSectionLabel(AppStrings.get(R.string.tools))
-                    val toolEntries = listOf(
-                        DrawerTool(Icons.Filled.Explore, Color(0xFFD84315), AppStrings.get(R.string.t_0674b23b4caa), com.peaks.tracker.ui.tools.ToolPage.COMPASS),
-                        DrawerTool(Icons.Filled.Terrain, Color(0xFF6A1B9A), AppStrings.get(R.string.t_8ece16e7b34a), com.peaks.tracker.ui.tools.ToolPage.ALTIMETER),
-                        DrawerTool(Icons.Filled.FlashlightOn, Color(0xFFF9A825), AppStrings.get(R.string.t_affcd9e8e03a), com.peaks.tracker.ui.tools.ToolPage.FLASHLIGHT),
-                        DrawerTool(Icons.Filled.Sos, Color(0xFFC62828), AppStrings.get(R.string.t_a4b63ccd5ca1), com.peaks.tracker.ui.tools.ToolPage.SOS),
-                        DrawerTool(Icons.Filled.Straighten, Color(0xFF00838F), AppStrings.get(R.string.t_3256d3f1d2c4), com.peaks.tracker.ui.tools.ToolPage.DISTANCE),
-                        DrawerTool(Icons.Filled.WbSunny, Color(0xFFEF6C00), AppStrings.get(R.string.t_a8154349e438), com.peaks.tracker.ui.tools.ToolPage.SUN),
-                        DrawerTool(Icons.Filled.Checklist, Color(0xFF2E7D32), AppStrings.get(R.string.t_fdef6a2cdcbd), com.peaks.tracker.ui.tools.ToolPage.CHECKLIST),
-                        DrawerTool(Icons.Filled.Speed, Color(0xFF1565C0), AppStrings.get(R.string.t_8f9fc45814e6), com.peaks.tracker.ui.tools.ToolPage.SPEEDOMETER),
-                        DrawerTool(Icons.Filled.Speed, Color(0xFF00838F), AppStrings.get(R.string.t_73c9092d8aa8), com.peaks.tracker.ui.tools.ToolPage.PACE),
-                        DrawerTool(Icons.Filled.SwapHoriz, Color(0xFF5D4037), AppStrings.get(R.string.t_65e684a8ae47), com.peaks.tracker.ui.tools.ToolPage.CONVERTER),
-                        DrawerTool(Icons.Filled.SquareFoot, Color(0xFF3949AB), AppStrings.get(R.string.t_5f7faed9ebd6), com.peaks.tracker.ui.tools.ToolPage.LEVELER),
-                        DrawerTool(Icons.Filled.MyLocation, Color(0xFF00838F), AppStrings.get(R.string.t_e2562d3458d6), com.peaks.tracker.ui.tools.ToolPage.MY_PIN),
-                        DrawerTool(Icons.Filled.Compress, Color(0xFF5E35B1), AppStrings.get(R.string.t_c60e4c9cd653), com.peaks.tracker.ui.tools.ToolPage.AIR_PRESSURE),
-                        DrawerTool(Icons.Filled.SignalCellularAlt, Color(0xFF00695C), AppStrings.get(R.string.t_1e1fa4e65a02), com.peaks.tracker.ui.tools.ToolPage.SIGNAL),
-                        DrawerTool(Icons.Filled.Sensors, Color(0xFF6D4C41), AppStrings.get(R.string.t_a6509386fdf4), com.peaks.tracker.ui.tools.ToolPage.METAL_DETECTOR),
-                        DrawerTool(Icons.Filled.DirectionsWalk, Color(0xFF2E7D32), AppStrings.get(R.string.t_ff925f345fdd), com.peaks.tracker.ui.tools.ToolPage.STEPS),
-                        DrawerTool(Icons.Filled.ZoomIn, Color(0xFF00838F), AppStrings.get(R.string.t_c6ec80e5881d), com.peaks.tracker.ui.tools.ToolPage.MAGNIFIER),
-                        DrawerTool(Icons.Filled.DarkMode, Color(0xFF283593), AppStrings.get(R.string.t_39a342beb641), com.peaks.tracker.ui.tools.ToolPage.NIGHT_CAM),
-                        DrawerTool(Icons.Filled.Mic, Color(0xFF6A1B9A), AppStrings.get(R.string.t_cf4db8f1d716), com.peaks.tracker.ui.tools.ToolPage.SOUND_METER),
-                        DrawerTool(Icons.Filled.Favorite, Color(0xFFC62828), AppStrings.get(R.string.t_0c6642330c19), com.peaks.tracker.ui.tools.ToolPage.HEART_RATE),
-                        DrawerTool(Icons.Filled.Highlight, Color(0xFFF9A825), AppStrings.get(R.string.t_339a32ddfb00), com.peaks.tracker.ui.tools.ToolPage.SCREEN_TORCH),
-                        DrawerTool(Icons.Filled.RecordVoiceOver, Color(0xFF00695C), AppStrings.get(R.string.t_ac2d4f3adf1b), com.peaks.tracker.ui.tools.ToolPage.WALKIE_TALKIE),
-                        DrawerTool(Icons.Filled.SwapHoriz, Color(0xFF4527A0), AppStrings.get(R.string.t_bf73826db5f8), com.peaks.tracker.ui.tools.ToolPage.FILE_TRANSFER),
-                        DrawerTool(Icons.Filled.Wifi, Color(0xFF0277BD), AppStrings.get(R.string.t_442b0162282f), com.peaks.tracker.ui.tools.ToolPage.LAN_INFO),
-                        DrawerTool(Icons.Filled.Settings, Color(0xFF37474F), AppStrings.get(R.string.settings), com.peaks.tracker.ui.tools.ToolPage.SETTINGS)
+
+                    data class ToolCategory(
+                        val label: String,
+                        val icon: ImageVector,
+                        val color: Color,
+                        val tools: List<DrawerTool>
                     )
-                    toolEntries.forEach { entry ->
-                        DrawerMenuItem(
-                            icon = entry.icon,
-                            iconTint = entry.color,
-                            iconBg = entry.color.copy(alpha = 0.12f),
-                            label = entry.label
+
+                    val categories = listOf(
+                        ToolCategory(
+                            AppStrings.get(R.string.cat_nav), Icons.Filled.Explore, Color(0xFF1565C0),
+                            listOf(
+                                DrawerTool(Icons.Filled.Explore, Color(0xFFD84315), AppStrings.get(R.string.t_0674b23b4caa), com.peaks.tracker.ui.tools.ToolPage.COMPASS),
+                                DrawerTool(Icons.Filled.Terrain, Color(0xFF6A1B9A), AppStrings.get(R.string.t_8ece16e7b34a), com.peaks.tracker.ui.tools.ToolPage.ALTIMETER),
+                                DrawerTool(Icons.Filled.MyLocation, Color(0xFF00838F), AppStrings.get(R.string.t_e2562d3458d6), com.peaks.tracker.ui.tools.ToolPage.MY_PIN),
+                                DrawerTool(Icons.Filled.Speed, Color(0xFF1565C0), AppStrings.get(R.string.t_8f9fc45814e6), com.peaks.tracker.ui.tools.ToolPage.SPEEDOMETER),
+                                DrawerTool(Icons.Filled.Straighten, Color(0xFF00838F), AppStrings.get(R.string.t_3256d3f1d2c4), com.peaks.tracker.ui.tools.ToolPage.DISTANCE),
+                                DrawerTool(Icons.Filled.Speed, Color(0xFF00838F), AppStrings.get(R.string.t_73c9092d8aa8), com.peaks.tracker.ui.tools.ToolPage.PACE)
+                            )
+                        ),
+                        ToolCategory(
+                            AppStrings.get(R.string.cat_light), Icons.Filled.FlashlightOn, Color(0xFFF9A825),
+                            listOf(
+                                DrawerTool(Icons.Filled.FlashlightOn, Color(0xFFF9A825), AppStrings.get(R.string.t_affcd9e8e03a), com.peaks.tracker.ui.tools.ToolPage.FLASHLIGHT),
+                                DrawerTool(Icons.Filled.Highlight, Color(0xFFF9A825), AppStrings.get(R.string.t_339a32ddfb00), com.peaks.tracker.ui.tools.ToolPage.SCREEN_TORCH),
+                                DrawerTool(Icons.Filled.Sos, Color(0xFFC62828), AppStrings.get(R.string.t_a4b63ccd5ca1), com.peaks.tracker.ui.tools.ToolPage.SOS)
+                            )
+                        ),
+                        ToolCategory(
+                            AppStrings.get(R.string.cat_sensors), Icons.Filled.Sensors, Color(0xFF5E35B1),
+                            listOf(
+                                DrawerTool(Icons.Filled.Compress, Color(0xFF5E35B1), AppStrings.get(R.string.t_c60e4c9cd653), com.peaks.tracker.ui.tools.ToolPage.AIR_PRESSURE),
+                                DrawerTool(Icons.Filled.SquareFoot, Color(0xFF3949AB), AppStrings.get(R.string.t_5f7faed9ebd6), com.peaks.tracker.ui.tools.ToolPage.LEVELER),
+                                DrawerTool(Icons.Filled.Sensors, Color(0xFF6D4C41), AppStrings.get(R.string.t_a6509386fdf4), com.peaks.tracker.ui.tools.ToolPage.METAL_DETECTOR),
+                                DrawerTool(Icons.Filled.SignalCellularAlt, Color(0xFF00695C), AppStrings.get(R.string.t_1e1fa4e65a02), com.peaks.tracker.ui.tools.ToolPage.SIGNAL),
+                                DrawerTool(Icons.Filled.DirectionsWalk, Color(0xFF2E7D32), AppStrings.get(R.string.t_ff925f345fdd), com.peaks.tracker.ui.tools.ToolPage.STEPS)
+                            )
+                        ),
+                        ToolCategory(
+                            AppStrings.get(R.string.cat_camera), Icons.Filled.CameraAlt, Color(0xFF00838F),
+                            listOf(
+                                DrawerTool(Icons.Filled.ZoomIn, Color(0xFF00838F), AppStrings.get(R.string.t_c6ec80e5881d), com.peaks.tracker.ui.tools.ToolPage.MAGNIFIER),
+                                DrawerTool(Icons.Filled.DarkMode, Color(0xFF283593), AppStrings.get(R.string.t_39a342beb641), com.peaks.tracker.ui.tools.ToolPage.NIGHT_CAM),
+                                DrawerTool(Icons.Filled.Mic, Color(0xFF6A1B9A), AppStrings.get(R.string.t_cf4db8f1d716), com.peaks.tracker.ui.tools.ToolPage.SOUND_METER),
+                                DrawerTool(Icons.Filled.Favorite, Color(0xFFC62828), AppStrings.get(R.string.t_0c6642330c19), com.peaks.tracker.ui.tools.ToolPage.HEART_RATE)
+                            )
+                        ),
+                        ToolCategory(
+                            AppStrings.get(R.string.cat_lan), Icons.Filled.Wifi, Color(0xFF00695C),
+                            listOf(
+                                DrawerTool(Icons.Filled.RecordVoiceOver, Color(0xFF00695C), AppStrings.get(R.string.t_ac2d4f3adf1b), com.peaks.tracker.ui.tools.ToolPage.WALKIE_TALKIE),
+                                DrawerTool(Icons.Filled.SwapHoriz, Color(0xFF4527A0), AppStrings.get(R.string.t_bf73826db5f8), com.peaks.tracker.ui.tools.ToolPage.FILE_TRANSFER),
+                                DrawerTool(Icons.Filled.Wifi, Color(0xFF0277BD), AppStrings.get(R.string.t_442b0162282f), com.peaks.tracker.ui.tools.ToolPage.LAN_INFO)
+                            )
+                        ),
+                        ToolCategory(
+                            AppStrings.get(R.string.cat_utils), Icons.Filled.Build, Color(0xFF5D4037),
+                            listOf(
+                                DrawerTool(Icons.Filled.WbSunny, Color(0xFFEF6C00), AppStrings.get(R.string.t_a8154349e438), com.peaks.tracker.ui.tools.ToolPage.SUN),
+                                DrawerTool(Icons.Filled.Checklist, Color(0xFF2E7D32), AppStrings.get(R.string.t_fdef6a2cdcbd), com.peaks.tracker.ui.tools.ToolPage.CHECKLIST),
+                                DrawerTool(Icons.Filled.SwapHoriz, Color(0xFF5D4037), AppStrings.get(R.string.t_65e684a8ae47), com.peaks.tracker.ui.tools.ToolPage.CONVERTER),
+                                DrawerTool(Icons.Filled.Settings, Color(0xFF37474F), AppStrings.get(R.string.settings), com.peaks.tracker.ui.tools.ToolPage.SETTINGS)
+                            )
+                        )
+                    )
+
+                    categories.forEachIndexed { idx, cat ->
+                        var expanded by remember { mutableStateOf(false) }
+                        NavigationDrawerItem(
+                            icon = {
+                                Box(
+                                    Modifier.size(36.dp).background(cat.color.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) { Icon(cat.icon, null, tint = cat.color, modifier = Modifier.size(20.dp)) }
+                            },
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Text(cat.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Icon(
+                                        if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            selected = false,
+                            onClick = { expanded = !expanded },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                        )
+                        AnimatedVisibility(
+                            visible = expanded,
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
                         ) {
-                            closeDrawerThen { onNavigateToTools(entry.page) }
+                            Column(modifier = Modifier.padding(start = 16.dp)) {
+                                cat.tools.forEach { entry ->
+                                    DrawerMenuItem(
+                                        icon = entry.icon,
+                                        iconTint = entry.color,
+                                        iconBg = entry.color.copy(alpha = 0.12f),
+                                        label = entry.label
+                                    ) {
+                                        closeDrawerThen { onNavigateToTools(entry.page) }
+                                    }
+                                }
+                            }
                         }
                     }
 

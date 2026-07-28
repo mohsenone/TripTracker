@@ -21,6 +21,12 @@
     <string name="export_gpx">Export GPX</string>
     <string name="sunrise_sunset">Sunrise &amp; sunset</string>
     <string name="settings">Settings</string>
+    <string name="cat_nav">Navigation &amp; Location</string>
+    <string name="cat_light">Light &amp; Emergency</string>
+    <string name="cat_sensors">Sensors</string>
+    <string name="cat_camera">Camera &amp; Sound</string>
+    <string name="cat_lan">LAN (Offline)</string>
+    <string name="cat_utils">Utilities</string>
     <string name="language">Language</string>
     <string name="appearance">Appearance</string>
     <string name="color_palette">Color theme</string>

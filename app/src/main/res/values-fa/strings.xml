@@ -21,6 +21,12 @@
     <string name="export_gpx">خروجی GPX</string>
     <string name="sunrise_sunset">طلوع و غروب</string>
     <string name="settings">تنظیمات</string>
+    <string name="cat_nav">ناوبری و موقعیت</string>
+    <string name="cat_light">نور و اضطراری</string>
+    <string name="cat_sensors">سنسورها</string>
+    <string name="cat_camera">دوربین و صدا</string>
+    <string name="cat_lan">شبکه محلی (آفلاین)</string>
+    <string name="cat_utils">ابزارهای کاربردی</string>
     <string name="language">زبان</string>
     <string name="appearance">ظاهر</string>
     <string name="color_palette">تم رنگی</string>
