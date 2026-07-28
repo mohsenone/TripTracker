@@ -12,8 +12,8 @@ android {
         applicationId = "com.peaks.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 51
-        versionName = "2.11.0"
+        versionCode = 52
+        versionName = "2.12.0"
 
         // Community trails API (Wikiloc-style). Override via env / local.properties / -PPEAKS_API_BASE_URL=
         val peaksApiFromEnv = System.getenv("PEAKS_API_BASE_URL")?.trim().orEmpty()
