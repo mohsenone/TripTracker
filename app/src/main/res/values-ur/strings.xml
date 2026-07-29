@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PeaksTracker</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">نقشہ</string>
     <string name="search">تلاش</string>
     <string name="tools">آلات</string>
@@ -20,7 +20,7 @@
     <string name="skip">چھوڑیں</string>
     <string name="get_started">شروع کریں</string>
     <string name="done">مکمل</string>
-    <string name="tour_welcome_title">PeaksTracker میں خوش آمدید</string>
+    <string name="tour_welcome_title">tripTracker میں خوش آمدید</string>
     <string name="tour_welcome_body">نقشے، ٹریکس اور حفاظت — آن لائن یا آف لائن۔</string>
     <string name="tour_map_title">نقشہ دیکھیں</string>
     <string name="tour_map_body">زوم، تلاش، طرز اور آف لائن ڈاؤن لوڈ۔</string>

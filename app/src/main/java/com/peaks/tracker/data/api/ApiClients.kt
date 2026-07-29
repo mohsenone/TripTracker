@@ -41,13 +41,19 @@ data class NominatimResult(
             ?: extraTags?.get("name:fa")
             ?: extraTags?.get("name")
         if (resolvedName.isNullOrBlank()) return null
+        // Prefer a concrete feature type; keep class when type is generic.
+        val resolvedType = when {
+            !type.isNullOrBlank() && type != "yes" -> type
+            !klass.isNullOrBlank() -> klass
+            else -> type
+        }
         return Peak(
             id = id,
             name = resolvedName.trim(),
             lat = latD,
             lon = lonD,
             elevation = ele,
-            type = type ?: klass,
+            type = resolvedType,
             wikipedia = wikipedia,
             wikidata = wikidata
         )

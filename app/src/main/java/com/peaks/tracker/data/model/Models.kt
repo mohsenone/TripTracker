@@ -3,6 +3,46 @@ package com.peaks.tracker.data.model
 import com.peaks.tracker.data.util.GeoUtils
 import java.util.UUID
 
+/**
+ * Category for map POIs / live search filters.
+ * Values are stored on [Peak.type] when known.
+ */
+enum class PlaceCategory(val key: String) {
+    ALL("all"),
+    PEAK("peak"),
+    WATERFALL("waterfall"),
+    LAKE("lake"),
+    RECREATION("recreation"),
+    HISTORIC("historic");
+
+    companion object {
+        fun fromKey(key: String?): PlaceCategory =
+            values().firstOrNull { it.key.equals(key, ignoreCase = true) } ?: ALL
+
+        /** Map OSM / Nominatim type strings onto a coarse category. */
+        fun fromOsmType(type: String?, klass: String? = null): PlaceCategory {
+            val t = (type ?: "").lowercase()
+            val c = (klass ?: "").lowercase()
+            return when {
+                t in setOf("peak", "volcano", "ridge", "saddle") ||
+                    c == "natural" && t in setOf("peak", "volcano") -> PEAK
+                t in setOf("waterfall", "falls") -> WATERFALL
+                t in setOf("lake", "reservoir", "pond", "water") ||
+                    (c == "natural" && t == "water") -> LAKE
+                t in setOf(
+                    "attraction", "viewpoint", "picnic_site", "camp_site",
+                    "tourism", "park", "nature_reserve", "recreation_ground"
+                ) || c == "tourism" || c == "leisure" -> RECREATION
+                t in setOf(
+                    "monument", "memorial", "ruins", "archaeological_site",
+                    "castle", "fort", "historic", "tomb", "wayside_shrine"
+                ) || c == "historic" -> HISTORIC
+                else -> PEAK // legacy default for mountain app
+            }
+        }
+    }
+}
+
 data class Peak(
     val id: Long,
     val name: String?,
@@ -12,7 +52,10 @@ data class Peak(
     val type: String?,
     val wikipedia: String?,
     val wikidata: String?
-)
+) {
+    val category: PlaceCategory
+        get() = PlaceCategory.fromOsmType(type)
+}
 
 data class Trail(
     val id: Long,

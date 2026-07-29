@@ -12,8 +12,9 @@ android {
         applicationId = "com.peaks.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 52
-        versionName = "2.12.0"
+        // 2.14.1 was last published; this build is the offline-map fix release.
+        versionCode = 57
+        versionName = "2.14.2"
 
         // Community trails API (Wikiloc-style). Override via env / local.properties / -PPEAKS_API_BASE_URL=
         val peaksApiFromEnv = System.getenv("PEAKS_API_BASE_URL")?.trim().orEmpty()
@@ -143,8 +144,8 @@ dependencies {
 
     // osmdroid for OpenStreetMap
     implementation("org.osmdroid:osmdroid-android:6.1.18")
-    // MBTiles support for offline maps (included in osmdroid-android)
-    // implementation("org.osmdroid:osmdroid-mbtiles:6.1.18")
+    // OpenAndroMaps .map offline vector rendering (Mapsforge)
+    implementation("org.osmdroid:osmdroid-mapsforge:6.1.18")
 
     // Retrofit for APIs (Overpass + Open-Elevation + Nominatim + OSRM)
     implementation("com.squareup.retrofit2:retrofit:2.9.0")

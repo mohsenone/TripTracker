@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PeaksTracker</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">الخريطة</string>
     <string name="search">بحث</string>
     <string name="tools">الأدوات</string>
@@ -20,7 +20,7 @@
     <string name="skip">تخطي</string>
     <string name="get_started">ابدأ</string>
     <string name="done">تم</string>
-    <string name="tour_welcome_title">مرحبًا بك في PeaksTracker</string>
+    <string name="tour_welcome_title">مرحبًا بك في tripTracker</string>
     <string name="tour_welcome_body">رفيقك للخرائط والمسارات والسلامة في الهواء الطلق.</string>
     <string name="tour_map_title">استكشف الخريطة</string>
     <string name="tour_map_body">تحريك وتكبير والبحث وتنزيل الخرائط دون اتصال.</string>

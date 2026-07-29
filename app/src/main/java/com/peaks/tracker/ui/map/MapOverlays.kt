@@ -56,77 +56,129 @@ internal fun updateRemainingNavPolyline(
     mv.overlays.add(remainLine)
 }
 
-/** Cache peak marker drawables to avoid reallocating bitmaps on every overlay rebuild. */
+/** Cache place marker drawables to avoid reallocating bitmaps on every overlay rebuild. */
 private val peakMarkerCache = ConcurrentHashMap<String, Drawable>()
 
-internal fun buildPeakMarkerIcon(context: android.content.Context, label: String = AppStrings.get(R.string.t_9817d4b7d49a)): Drawable {
-    val cacheKey = label.take(14)
+/**
+ * Compact place marker (≈ half the old 160×140 size).
+ * Color/shape vary by OSM type: peak, waterfall, lake, recreation, historic.
+ */
+internal fun buildPeakMarkerIcon(
+    context: android.content.Context,
+    label: String = AppStrings.get(R.string.t_9817d4b7d49a),
+    placeType: String? = null
+): Drawable {
+    val cat = com.peaks.tracker.data.model.PlaceCategory.fromOsmType(placeType)
+    val cacheKey = "${cat.key}|${label.take(10)}"
     peakMarkerCache[cacheKey]?.let { return it }
 
-    val w = 160
-    val h = 140
+    val w = 72
+    val h = 78
     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint().apply { isAntiAlias = true }
-
     val cx = w / 2f
-    val triTop = 18f
-    val triBottom = 104f
 
-    paint.color = AndroidColor.argb(50, 0, 0, 0)
-    canvas.drawCircle(cx, triBottom - 4f, 20f, paint)
-
-    paint.color = AndroidColor.parseColor("#FF5722")
-    paint.style = Paint.Style.FILL
-    val path = Path().apply {
-        moveTo(cx, triTop)
-        lineTo(w - 22f, triBottom)
-        lineTo(22f, triBottom)
-        close()
+    val fillColor = when (cat) {
+        com.peaks.tracker.data.model.PlaceCategory.WATERFALL -> "#0288D1"
+        com.peaks.tracker.data.model.PlaceCategory.LAKE -> "#00838F"
+        com.peaks.tracker.data.model.PlaceCategory.RECREATION -> "#2E7D32"
+        com.peaks.tracker.data.model.PlaceCategory.HISTORIC -> "#6A1B9A"
+        else -> "#E65100" // peak
     }
-    canvas.drawPath(path, paint)
 
-    paint.style = Paint.Style.STROKE
-    paint.color = AndroidColor.WHITE
-    paint.strokeWidth = 4f
-    canvas.drawPath(path, paint)
+    // Soft shadow
+    paint.color = AndroidColor.argb(45, 0, 0, 0)
+    canvas.drawCircle(cx, 34f, 16f, paint)
 
-    paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.WHITE
-    val snow = Path().apply {
-        moveTo(cx, triTop)
-        lineTo(cx + 16f, 50f)
-        lineTo(cx + 5f, 44f)
-        lineTo(cx - 5f, 52f)
-        lineTo(cx - 16f, 44f)
-        close()
+    when (cat) {
+        com.peaks.tracker.data.model.PlaceCategory.PEAK,
+        com.peaks.tracker.data.model.PlaceCategory.ALL -> {
+            // Compact mountain triangle
+            paint.style = Paint.Style.FILL
+            paint.color = AndroidColor.parseColor(fillColor)
+            val tri = Path().apply {
+                moveTo(cx, 6f)
+                lineTo(w - 10f, 42f)
+                lineTo(10f, 42f)
+                close()
+            }
+            canvas.drawPath(tri, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = AndroidColor.WHITE
+            paint.strokeWidth = 2.5f
+            canvas.drawPath(tri, paint)
+            // Tiny snow cap
+            paint.style = Paint.Style.FILL
+            paint.color = AndroidColor.WHITE
+            val snow = Path().apply {
+                moveTo(cx, 6f)
+                lineTo(cx + 7f, 20f)
+                lineTo(cx - 7f, 20f)
+                close()
+            }
+            canvas.drawPath(snow, paint)
+        }
+        com.peaks.tracker.data.model.PlaceCategory.WATERFALL -> {
+            paint.style = Paint.Style.FILL
+            paint.color = AndroidColor.parseColor(fillColor)
+            canvas.drawRoundRect(android.graphics.RectF(cx - 10f, 8f, cx + 10f, 40f), 4f, 4f, paint)
+            paint.color = AndroidColor.WHITE
+            canvas.drawRect(cx - 3f, 14f, cx + 3f, 38f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f
+            paint.color = AndroidColor.WHITE
+            canvas.drawRoundRect(android.graphics.RectF(cx - 10f, 8f, cx + 10f, 40f), 4f, 4f, paint)
+        }
+        com.peaks.tracker.data.model.PlaceCategory.LAKE -> {
+            paint.style = Paint.Style.FILL
+            paint.color = AndroidColor.parseColor(fillColor)
+            canvas.drawOval(android.graphics.RectF(cx - 16f, 12f, cx + 16f, 40f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = AndroidColor.WHITE
+            paint.strokeWidth = 2.5f
+            canvas.drawOval(android.graphics.RectF(cx - 16f, 12f, cx + 16f, 40f), paint)
+        }
+        else -> {
+            // Circle pin for recreation / historic
+            paint.style = Paint.Style.FILL
+            paint.color = AndroidColor.parseColor(fillColor)
+            canvas.drawCircle(cx, 22f, 14f, paint)
+            val tip = Path().apply {
+                moveTo(cx - 8f, 30f)
+                lineTo(cx + 8f, 30f)
+                lineTo(cx, 46f)
+                close()
+            }
+            canvas.drawPath(tip, paint)
+            paint.color = AndroidColor.WHITE
+            canvas.drawCircle(cx, 22f, 5f, paint)
+        }
     }
-    canvas.drawPath(snow, paint)
 
-    val labelY = triBottom + 20f
+    // Compact label strip
+    val labelY = 50f
     paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.parseColor("#FFF3E0")
-    val tw = if (label.length > 8) w - 16f else w - 40f
-    val left = (w - tw) / 2f
-    val rect = android.graphics.RectF(left, labelY, left + tw, labelY + 26f)
-    canvas.drawRoundRect(rect, 8f, 8f, paint)
-    paint.color = AndroidColor.parseColor("#E65100")
-    paint.style = Paint.Style.STROKE
-    paint.strokeWidth = 2f
-    canvas.drawRoundRect(rect, 8f, 8f, paint)
-
-    paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.parseColor("#E65100")
-    paint.textSize = 22f
+    paint.color = AndroidColor.parseColor("#FFFAF5")
+    val display = if (label.length > 10) label.take(9) + "…" else label
+    paint.textSize = 11f
     paint.typeface = Typeface.DEFAULT_BOLD
     paint.textAlign = Paint.Align.CENTER
-    val display = if (label.length > 14) label.take(13) + "…" else label
-    canvas.drawText(display, cx, labelY + 19f, paint)
+    val tw = (paint.measureText(display) + 10f).coerceIn(28f, w - 4f)
+    val left = (w - tw) / 2f
+    val rect = android.graphics.RectF(left, labelY, left + tw, labelY + 16f)
+    canvas.drawRoundRect(rect, 5f, 5f, paint)
+    paint.color = AndroidColor.parseColor(fillColor)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 1.2f
+    canvas.drawRoundRect(rect, 5f, 5f, paint)
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.parseColor(fillColor)
+    canvas.drawText(display, cx, labelY + 12f, paint)
 
     val drawable = BitmapDrawable(context.resources, bitmap)
     peakMarkerCache[cacheKey] = drawable
-    // Cap cache size for memory safety
-    if (peakMarkerCache.size > 80) {
+    if (peakMarkerCache.size > 120) {
         val first = peakMarkerCache.keys.firstOrNull()
         if (first != null) peakMarkerCache.remove(first)
     }

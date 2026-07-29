@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PeaksTracker</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">Map</string>
     <string name="search">Search</string>
     <string name="search_no_results">No results found</string>
@@ -35,11 +35,10 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="map_widgets">Map widgets</string>
-    <string name="widget_my_location">My location button</string>
-    <string name="widget_compass">Compass readout</string>
+    <string name="widget_my_location">My location (via compass)</string>
+    <string name="widget_compass">Compass (tap = my location)</string>
     <string name="widget_altitude">Altitude readout</string>
     <string name="widget_speed">Speed readout</string>
-    <string name="widgets_hint">All map widgets are off by default. Enable only what you need — they will not cover the menu.</string>
     <string name="widget_position">Widget corner on map</string>
     <string name="corner_top_start">Top left</string>
     <string name="corner_top_end">Top right</string>
@@ -50,7 +49,7 @@
     <string name="walking_speed">Default walking speed</string>
     <string name="kmh">km/h</string>
     <string name="about">About</string>
-    <string name="about_body">PeaksTracker %1$s — outdoor hiking map, tracking, SOS and field tools.</string>
+    <string name="about_body">tripTracker %1$s — outdoor hiking map, tracking, SOS and field tools.</string>
     <string name="version_code">Build %1$d</string>
     <string name="offline_maps">Offline maps</string>
     <string name="offline_maps_sub">Download country packs for offline use</string>
@@ -63,7 +62,7 @@
     <string name="restart_tour">Replay app tour</string>
 
     <!-- Onboarding -->
-    <string name="tour_welcome_title">Welcome to PeaksTracker</string>
+    <string name="tour_welcome_title">Welcome to tripTracker</string>
     <string name="tour_welcome_body">Your outdoor companion for maps, peaks, tracking and safety tools — online or offline.</string>
     <string name="tour_map_title">Explore the map</string>
     <string name="tour_map_body">Pan and zoom, search places, switch basemap styles (including Map.ir), and download offline packs.</string>
@@ -92,7 +91,7 @@
     <string name="tracking_channel_name">Track recording</string>
     <string name="tracking_channel_desc">Keeps GPS active while recording a hike</string>
     <string name="tracking_notif_title">Recording track</string>
-    <string name="tracking_notif_body">PeaksTracker is recording your route</string>
+    <string name="tracking_notif_body">tripTracker is recording your route</string>
     <string name="tracking_action_stop">Stop service</string>
 
     <!-- Palette names -->
@@ -256,7 +255,7 @@
     <string name="t_458a06c8abe6">Save current area</string>
     <string name="t_47fa0b44ea7b">Use this section in emergencies</string>
     <string name="t_48d49fa9d148">Sunrise / sunset at this peak</string>
-    <string name="t_491b19fe0541">PeaksTracker</string>
+    <string name="t_491b19fe0541">tripTracker</string>
     <string name="t_49415c458c40">Normal</string>
     <string name="t_49caf6a54ec3">🔴 Recording</string>
     <string name="t_4a1b7a4cb4e7">Refresh peaks</string>
@@ -267,7 +266,7 @@
     <string name="t_4c822d5cd003">Unknown peak</string>
     <string name="t_4e582b1c4841">Magnetic field anomaly</string>
     <string name="t_4e99dc7632e7">No internet · same Wi‑Fi or hotspot</string>
-    <string name="t_4ed2dcf96bed">Usually leave off. Full Iran can stay in tile cache and works offline without this.</string>
+    <string name="t_4ed2dcf96bed">When on, the installed country pack (OpenAndroMaps) is used as the basemap. Off = online styles (topo, street, satellite…).</string>
     <string name="t_4f006284ced8">Speed, trip distance · km/h · mph · knots</string>
     <string name="t_4f946c014df2">Place finger on rear camera + flash</string>
     <string name="t_4fec517158da">minutes</string>
@@ -325,7 +324,7 @@
     <string name="t_714ba5c6a6a2">Download paused — saved tiles are kept</string>
     <string name="t_72771d7ea113">Polar night — sun does not rise</string>
     <string name="t_72873d2daf4a">Phase 3 · Local network (no internet)</string>
-    <string name="t_738eb128c9a2">2. On both phones open PeaksTracker → Walkie-talkie or File share.\n</string>
+    <string name="t_738eb128c9a2">2. On both phones open tripTracker → Walkie-talkie or File share.\n</string>
     <string name="t_73c9092d8aa8">Pace calculator</string>
     <string name="t_73d85b67f196">Go to my location</string>
     <string name="t_7469303604e4">Ambient sound meter (approx.)</string>
@@ -362,7 +361,7 @@
     <string name="t_88968e1fce0a">Enter at least 2 characters…</string>
     <string name="t_8a3f75e0212e">Emergency message</string>
     <string name="t_8a5f916a9e61">Fast strobe</string>
-    <string name="t_8ae5c90f8ba4">MBTiles file only (advanced)</string>
+    <string name="t_8ae5c90f8ba4">Use installed offline map pack</string>
     <string name="t_8b6cafd420ec">Steps · distance · calories</string>
     <string name="t_8bb902a25bc2">Ads unavailable</string>
     <string name="t_8bf95f3e210d">Level</string>
@@ -457,7 +456,7 @@
     <string name="t_b86a2e1cf91b">Loading trails…</string>
     <string name="t_b8c6f515d3e9">© Map.ir — Map.ir basemap</string>
     <string name="t_ba3d2e924a1f">Add file to share</string>
-    <string name="t_bbbe8b6f7597">Searching… open PeaksTracker on the other phone.</string>
+    <string name="t_bbbe8b6f7597">Searching… open tripTracker on the other phone.</string>
     <string name="t_bc63fe3c0892">Lower = faster · higher = slower</string>
     <string name="t_be2f46d75a82">Start elevation</string>
     <string name="t_be6248314c5a">Assumes ~0.75 m/step · ~0.04 kcal/step — approximate.</string>
@@ -682,5 +681,22 @@
     <string name="community_sort_recent">Recent</string>
     <string name="community_photos">Photos</string>
     <string name="community_add_photo">Add photo</string>
+
+
+    <string name="cat_discover">Discover</string>
+    <string name="cat_tracking">Tracking</string>
+    <string name="cat_basemap">Maps &amp; offline</string>
+    <string name="nav_3d_on">3D navigation: ON</string>
+    <string name="nav_3d_off">3D navigation: OFF</string>
+    <string name="search_places_label">Search peaks, lakes, places…</string>
+    <string name="search_places_hint">Damavand, waterfall, lake…</string>
+    <string name="search_category">Place type</string>
+    <string name="place_all">All</string>
+    <string name="place_peak">Peaks</string>
+    <string name="place_waterfall">Waterfalls</string>
+    <string name="place_lake">Lakes</string>
+    <string name="place_recreation">Recreation</string>
+    <string name="place_historic">Historic</string>
+    <string name="widgets_hint">Compass is on by default — tap it to jump to your location. Altitude/speed are optional.</string>
 
 </resources>

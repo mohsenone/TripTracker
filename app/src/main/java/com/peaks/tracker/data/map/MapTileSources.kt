@@ -181,6 +181,94 @@ object MapTileSources {
         TileSourcePolicy(/* maxConcurrent */ 3, BULK_OK or FLAG_UA)
     )
 
+    /** CyclOSM — cycling / trail-oriented basemap with path emphasis. */
+    val CYCLOSM: OnlineTileSourceBase = XYTileSource(
+        "CyclOSM",
+        0,
+        20,
+        256,
+        ".png",
+        arrayOf(
+            "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/",
+            "https://b.tile-cyclosm.openstreetmap.fr/cyclosm/",
+            "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/"
+        ),
+        "© OpenStreetMap contributors, style © CyclOSM",
+        TileSourcePolicy(/* maxConcurrent */ 3, BULK_OK or FLAG_UA)
+    )
+
+    /** Esri World Street Map — clear navigation-style streets. */
+    val ESRI_STREETS: OnlineTileSourceBase = object : OnlineTileSourceBase(
+        "EsriStreets",
+        0,
+        19,
+        256,
+        "",
+        arrayOf(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/"
+        ),
+        "Tiles © Esri — Esri, TomTom, Garmin, FAO, NOAA, USGS, © OpenStreetMap contributors",
+        TileSourcePolicy(/* maxConcurrent */ 6, BULK_OK or FLAG_UA)
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return "${baseUrl}$z/$y/$x"
+        }
+    }
+
+    /**
+     * Esri World Hillshade — shaded relief (pair with topo for 3D-like terrain feel).
+     */
+    val ESRI_HILLSHADE: OnlineTileSourceBase = object : OnlineTileSourceBase(
+        "EsriHillshade",
+        0,
+        16,
+        256,
+        "",
+        arrayOf(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/"
+        ),
+        "Tiles © Esri — Source: Esri",
+        TileSourcePolicy(/* maxConcurrent */ 4, BULK_OK or FLAG_UA)
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return "${baseUrl}$z/$y/$x"
+        }
+    }
+
+    /** OSM Germany style — often reachable alternate mirror. */
+    val OSM_DE: OnlineTileSourceBase = XYTileSource(
+        "OsmDe",
+        0,
+        19,
+        256,
+        ".png",
+        arrayOf(
+            "https://tile.openstreetmap.de/"
+        ),
+        "© OpenStreetMap contributors",
+        TileSourcePolicy(/* maxConcurrent */ 2, BULK_OK or FLAG_UA)
+    )
+
+    /** ÖPNV / transport map — good city labels. */
+    val OEPNV_KARTE: OnlineTileSourceBase = XYTileSource(
+        "OepnvKarte",
+        0,
+        18,
+        256,
+        ".png",
+        arrayOf(
+            "https://tileserver.memomaps.de/tilegen/"
+        ),
+        "© OpenStreetMap contributors, tiles © MeMoMaps",
+        TileSourcePolicy(/* maxConcurrent */ 2, BULK_OK or FLAG_UA)
+    )
+
     /**
      * Default for offline pack cache key (must stay stable across versions).
      * OSM France chosen for Iran accessibility during bulk download.
@@ -200,13 +288,18 @@ object MapTileSources {
         get() = buildList {
             add(OPEN_TOPO_MAP)
             add(ESRI_WORLD_TOPO)
+            add(ESRI_HILLSHADE)
+            add(CYCLOSM)
+            add(ESRI_STREETS)
             add(OSM_FRANCE)
             add(OSM_STANDARD)
+            add(OSM_DE)
             add(OSM_HOT)
             add(CARTO_VOYAGER)
             add(CARTO_DARK)
             add(ESRI_SATELLITE)
             add(WIKIMEDIA_MAPS)
+            add(OEPNV_KARTE)
         }
 
     /**
@@ -216,9 +309,11 @@ object MapTileSources {
     val DOWNLOAD_CANDIDATES: List<OnlineTileSourceBase> = listOf(
         OSM_FRANCE,      // primary cache key + good Iran reachability
         OSM_STANDARD,    // extra OSM mirrors
+        OSM_DE,
         WIKIMEDIA_MAPS,  // alternate CDN
         OSM_HOT,
         CARTO_VOYAGER,
+        CYCLOSM,
         ESRI_WORLD_TOPO, // fast when CloudFront is open
         OPEN_TOPO_MAP    // contours last (rate-limited)
     )
@@ -242,13 +337,18 @@ object MapTileSources {
     fun displayLabel(source: OnlineTileSourceBase): String = when (source.name()) {
         OPEN_TOPO_MAP.name() -> "Topography (contours)"
         ESRI_WORLD_TOPO.name() -> "Esri Topo"
+        ESRI_HILLSHADE.name() -> "3D Hillshade"
+        CYCLOSM.name() -> "CyclOSM (trails)"
+        ESRI_STREETS.name() -> "Navigation Streets"
         OSM_FRANCE.name() -> "OSM France"
         OSM_STANDARD.name() -> "OpenStreetMap"
+        OSM_DE.name() -> "OSM Germany"
         OSM_HOT.name() -> "Humanitarian (HOT)"
         CARTO_VOYAGER.name() -> "Carto Voyager"
         CARTO_DARK.name() -> "Night (Carto Dark)"
         ESRI_SATELLITE.name() -> "Satellite (Esri)"
         WIKIMEDIA_MAPS.name() -> "Wikimedia"
+        OEPNV_KARTE.name() -> "Transport map"
         else -> source.name()
     }
 
@@ -257,13 +357,18 @@ object MapTileSources {
     fun displaySubtitle(source: OnlineTileSourceBase): String = when (source.name()) {
         OPEN_TOPO_MAP.name() -> "Contour lines — good for hiking"
         ESRI_WORLD_TOPO.name() -> "Fast Esri topo when CDN is open"
+        ESRI_HILLSHADE.name() -> "Shaded relief — 3D terrain look"
+        CYCLOSM.name() -> "Paths & tracks emphasized"
+        ESRI_STREETS.name() -> "Clear street navigation basemap"
         OSM_FRANCE.name() -> "Often reachable from Iran"
         OSM_STANDARD.name() -> "Standard OSM street map"
+        OSM_DE.name() -> "Alternate OSM mirror"
         OSM_HOT.name() -> "Clear labels"
         CARTO_VOYAGER.name() -> "Clean city map"
         CARTO_DARK.name() -> "Low-light basemap"
         ESRI_SATELLITE.name() -> "Aerial / satellite imagery"
         WIKIMEDIA_MAPS.name() -> "Alternate OSM CDN"
+        OEPNV_KARTE.name() -> "Transit-oriented labels"
         else -> ""
     }
 }

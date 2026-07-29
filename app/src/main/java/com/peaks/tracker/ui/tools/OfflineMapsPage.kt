@@ -146,7 +146,9 @@ fun OfflineMapsPage(
     // Catalog is pure data — never touch disk here.
     val countryPacks = remember { offlineManager.listCountryPacks() }
 
-    // Restore downloadingCountryId from paused/progress state after process death.
+    // Keep downloadingCountryId in sync with manager state.
+    // CRITICAL: clear on Done/Failed/Idle — otherwise after Done→Idle the row and the
+    // "Starting download…" panel stay stuck until the user leaves and re-enters the page.
     LaunchedEffect(downloadState) {
         when (val ds = downloadState) {
             is DownloadState.Progress ->
@@ -154,7 +156,17 @@ fun OfflineMapsPage(
             is DownloadState.Paused ->
                 if (ds.countryId != null) downloadingCountryId = ds.countryId
             is DownloadState.Starting -> Unit
-            else -> Unit
+            is DownloadState.Done -> {
+                // Leave id set briefly so Done panel can show the name, then clear.
+                // Actual clear happens below after reset; also clear if already installed.
+                if (ds.countryId != null) downloadingCountryId = ds.countryId
+            }
+            is DownloadState.Failed -> {
+                // Keep id so Resume knows which pack; panel shows Failed.
+            }
+            is DownloadState.Idle -> {
+                downloadingCountryId = null
+            }
         }
     }
 
@@ -162,6 +174,10 @@ fun OfflineMapsPage(
     var managedMaps by remember { mutableStateOf<List<ManagedMapEntry>>(emptyList()) }
     var totalSizeBytes by remember { mutableStateOf(0L) }
     var storageLoading by remember { mutableStateOf(true) }
+
+    fun bump() {
+        refreshTick++
+    }
 
     LaunchedEffect(refreshTick, downloadState, regions) {
         storageLoading = true
@@ -181,10 +197,40 @@ fun OfflineMapsPage(
     }
 
     LaunchedEffect(downloadState) {
-        when (downloadState) {
+        when (val ds = downloadState) {
             is DownloadState.Done -> {
-                delay(8_000)
+                // Refresh installed list immediately so the row flips to "Installed"
+                // without requiring leave/re-enter.
+                refreshTick++
+                // Install auto-enables offline basemap in OfflineMapManager — mirror UI toggle.
+                preferMbtiles = prefs.preferOfflineMbtiles
+                lastMessage = ds.message.ifBlank {
+                    AppStrings.get(R.string.t_6444492e094c)
+                } + if (offlineManager.isOfflineRenderableInstalled) {
+                    " · offline map ready"
+                } else {
+                    ""
+                }
+                // Apply offline basemap to live MapView if present.
+                try {
+                    container.mapViewRef?.get()?.let { mv ->
+                        MapStyleHelper.applyMapStyle(
+                            context = context,
+                            mapView = mv,
+                            preferOfflineMbtiles = prefs.preferOfflineMbtiles &&
+                                offlineManager.isOfflineRenderableInstalled,
+                            mbtilesFile = offlineManager.mbtilesFile,
+                            styleName = mapStyleName,
+                            mapFiles = offlineManager.mapsforgeMapFiles
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "apply offline after install failed", e)
+                }
+                delay(4_000)
+                downloadingCountryId = null
                 offlineManager.reset()
+                refreshTick++
             }
             is DownloadState.Failed -> {
                 // Keep Failed visible longer so user can tap resume; don't wipe pending job.
@@ -192,6 +238,7 @@ fun OfflineMapsPage(
                 if (offlineManager.hasResumableJob()) {
                     // leave as-is or show paused
                 } else {
+                    downloadingCountryId = null
                     offlineManager.reset()
                 }
             }
@@ -201,10 +248,6 @@ fun OfflineMapsPage(
 
     val isDownloadingNow = downloadState is DownloadState.Starting ||
         downloadState is DownloadState.Progress
-
-    fun bump() {
-        refreshTick++
-    }
 
     Column(
         modifier = modifier
@@ -297,9 +340,11 @@ fun OfflineMapsPage(
                         MapStyleHelper.applyMapStyle(
                             context = context,
                             mapView = mv,
-                            preferOfflineMbtiles = preferMbtiles && offlineManager.isMbtilesInstalled,
+                            preferOfflineMbtiles = preferMbtiles &&
+                                offlineManager.isOfflineRenderableInstalled,
                             mbtilesFile = offlineManager.mbtilesFile,
-                            styleName = name
+                            styleName = name,
+                            mapFiles = offlineManager.mapsforgeMapFiles
                         )
                     }
                     lastMessage = "Map style: ${MapTileSources.displayLabelFa(MapTileSources.byName(name))}"
@@ -336,10 +381,34 @@ fun OfflineMapsPage(
                 preferMbtiles = it
                 try {
                     prefs.preferOfflineMbtiles = it
+                    // Offline basemap: .mbtiles (raster) or OpenAndroMaps .map (Mapsforge).
+                    // When OFF, topo/street/satellite styles work normally online.
+                    container.mapViewRef?.get()?.let { mv ->
+                        MapStyleHelper.applyMapStyle(
+                            context = context,
+                            mapView = mv,
+                            preferOfflineMbtiles = it &&
+                                offlineManager.isOfflineRenderableInstalled,
+                            mbtilesFile = offlineManager.mbtilesFile,
+                            styleName = mapStyleName,
+                            mapFiles = offlineManager.mapsforgeMapFiles
+                        )
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "preferMbtiles failed", e)
                 }
-                lastMessage = if (it) AppStrings.get(R.string.t_9a53286fb8f6) else AppStrings.get(R.string.t_9e1e5ae25a8f)
+                lastMessage = if (it) {
+                    when {
+                        offlineManager.isMapsforgeInstalled ->
+                            "Offline map pack (Mapsforge) active"
+                        offlineManager.isMbtilesInstalled ->
+                            AppStrings.get(R.string.t_9a53286fb8f6)
+                        else ->
+                            "No offline pack installed yet — download a country map first"
+                    }
+                } else {
+                    AppStrings.get(R.string.t_9e1e5ae25a8f)
+                }
             }
         )
 
@@ -376,12 +445,23 @@ fun OfflineMapsPage(
                     val mv = container.mapViewRef?.get()
                     if (mv != null) {
                         val bbox = mv.boundingBox
-                        offlineManager.downloadArea(
-                            bounds = BoundingBox(bbox.latNorth, bbox.latSouth, bbox.lonEast, bbox.lonWest),
-                            zoomMin = 0,
-                            zoomMax = 15,
-                            label = "Custom area"
+                        // osmdroid BoundingBox(north, east, south, west) — order matters!
+                        val box = BoundingBox(
+                            bbox.latNorth,
+                            bbox.lonEast,
+                            bbox.latSouth,
+                            bbox.lonWest
                         )
+                        // Cap zoom for practical size; viewport detail is enough at 14–15
+                        val zMin = mv.zoomLevelDouble.toInt().coerceIn(8, 12).coerceAtMost(10)
+                        val zMax = (mv.zoomLevelDouble.toInt() + 2).coerceIn(12, 15)
+                        offlineManager.downloadArea(
+                            bounds = box,
+                            zoomMin = zMin,
+                            zoomMax = zMax,
+                            label = "Visible area"
+                        )
+                        lastMessage = "Downloading visible area z$zMin–$zMax…"
                     } else {
                         lastMessage = AppStrings.get(R.string.t_b3a0b0d6fc5c)
                     }
@@ -459,9 +539,10 @@ private fun CountryPacksCard(
     val activeCountryId = when (downloadState) {
         is DownloadState.Progress -> downloadState.countryId
         is DownloadState.Starting -> downloadingCountryId
+        is DownloadState.Done -> downloadState.countryId
         else -> null
     }
-
+    // refreshTick forces recomposition so isCountryInstalled re-reads disk after Done.
     @Suppress("UNUSED_VARIABLE")
     val tick = refreshTick
 
@@ -475,7 +556,17 @@ private fun CountryPacksCard(
                     "turkey" -> 1
                     "georgia" -> 2
                     "nepal" -> 3
-                    else -> 9
+                    "pakistan" -> 4
+                    "afghanistan" -> 5
+                    "iraq" -> 6
+                    "arab" -> 7
+                    "alps" -> 8
+                    "greece" -> 9
+                    "france" -> 10
+                    "japan" -> 11
+                    "india" -> 12
+                    "tibet" -> 13
+                    else -> 20
                 }
             }
     }
@@ -548,8 +639,15 @@ private fun CountryPacksCard(
                                 } catch (_: Exception) {
                                     0L
                                 }
-                                val isDownloading =
+                                val isActivePack =
                                     downloadingCountryId == pack.id || activeCountryId == pack.id
+                                val isDone = downloadState is DownloadState.Done &&
+                                    (downloadState.countryId == pack.id || downloadingCountryId == pack.id)
+                                // After Done, show installed — never keep the spinner row.
+                                val isDownloading = isActivePack &&
+                                    !isDone &&
+                                    downloadState !is DownloadState.Idle &&
+                                    downloadState !is DownloadState.Failed
                                 val rowProgress =
                                     if (isDownloading && downloadState is DownloadState.Progress) {
                                         downloadState
@@ -558,7 +656,7 @@ private fun CountryPacksCard(
                                     }
                                 CountryMapPackRow(
                                     pack = pack,
-                                    installed = installed,
+                                    installed = installed || isDone,
                                     sizeBytes = sizeBytes,
                                     isDownloading = isDownloading,
                                     progress = rowProgress,
@@ -957,7 +1055,9 @@ private fun DownloadProgressPanel(
             }
         }
         else -> {
-            if (downloadingCountryId != null) {
+            // Only show a transient "starting" shell for Starting-adjacent states.
+            // Idle + leftover downloadingCountryId used to spin forever after Done→reset.
+            if (downloadingCountryId != null && downloadState is DownloadState.Starting) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF00897B).copy(alpha = 0.12f))

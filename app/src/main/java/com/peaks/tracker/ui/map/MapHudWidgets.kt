@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material3.Icon
@@ -33,7 +32,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.center
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -71,7 +69,7 @@ fun MapHudWidgets(
     showCompass: Boolean,
     showAltitude: Boolean,
     showSpeed: Boolean,
-    showMyLocation: Boolean,
+    showMyLocation: Boolean = false, // deprecated — location is on compass tap
     compassDeg: Float?,
     altitudeM: Double?,
     speedKmh: Double?,
@@ -79,44 +77,48 @@ fun MapHudWidgets(
     onMyLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Compass doubles as "my location" control — separate location button removed.
     val anyReadout = showCompass || showAltitude || showSpeed
-    if (!anyReadout && !showMyLocation) return
+    if (!anyReadout) return
 
     Column(
         modifier = modifier.wrapContentSize(),
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (showCompass && compassDeg != null) {
+        if (showCompass) {
             CompassRoseWidget(
-                degrees = compassDeg,
-                contentDescription = stringResource(R.string.compass_description, 
-                    ((compassDeg % 360) + 360).toInt() % 360
+                degrees = compassDeg ?: 0f,
+                gpsOk = gpsOk,
+                contentDescription = stringResource(
+                    R.string.compass_description,
+                    (((compassDeg ?: 0f) % 360) + 360).toInt() % 360
                 ),
-                modifier = Modifier.size(88.dp)
+                onClick = onMyLocation,
+                modifier = Modifier.size(72.dp)
             )
         }
 
         if (showAltitude || showSpeed) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 4.dp,
                 shadowElevation = 3.dp,
                 modifier = Modifier.wrapContentSize()
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (showAltitude) {
                         HudRow(
                             icon = {
                                 Icon(
                                     Icons.Filled.Terrain,
-                                    contentDescription = null, // decorative, label present
+                                    contentDescription = null,
                                     tint = Color(0xFF2E7D32),
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             },
                             label = stringResource(R.string.elevation),
@@ -130,9 +132,9 @@ fun MapHudWidgets(
                             icon = {
                                 Icon(
                                     Icons.Filled.Speed,
-                                    contentDescription = null, // decorative, label present
+                                    contentDescription = null,
                                     tint = Color(0xFF1565C0),
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             },
                             label = stringResource(R.string.speed),
@@ -147,88 +149,45 @@ fun MapHudWidgets(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (gpsOk) Color(0xFF2E7D32)
                         else MaterialTheme.colorScheme.error,
-                        fontSize = 10.sp
+                        fontSize = 9.sp
                     )
                 }
             }
         }
-
-        if (showMyLocation) {
-            MyLocationButton(
-                gpsOk = gpsOk,
-                onClick = onMyLocation,
-                contentDescription = stringResource(R.string.my_location)
-            )
-        }
     }
 }
 
-/** Circular glass location control — cleaner than a stock FAB. */
-@Composable
-private fun MyLocationButton(
-    gpsOk: Boolean,
-    onClick: () -> Unit,
-    contentDescription: String
-) {
-    val ring = if (gpsOk) Color(0xFF1E88E5) else Color(0xFF90A4AE)
-    val fill = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-    Box(
-        modifier = Modifier
-            .size(54.dp)
-            .shadow(6.dp, CircleShape)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(fill, fill.copy(alpha = 0.92f))
-                )
-            )
-            .border(2.dp, ring.copy(alpha = 0.85f), CircleShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .semantics { this.contentDescription = contentDescription }
-    ) {
-        // Soft outer glow ring
-        Box(
-            Modifier
-                .size(40.dp)
-                .border(1.dp, ring.copy(alpha = 0.25f), CircleShape)
-        )
-        Icon(
-            imageVector = Icons.Filled.MyLocation,
-            contentDescription = stringResource(R.string.my_location), // Keep for TalkBack fallback
-            tint = ring,
-            modifier = Modifier.size(26.dp)
-        )
-    }
-}
-
-/** 
- * Compass dial: fixed "N" at top of the rose, dial rotates opposite heading
- * so north always points to magnetic/true north relative to the device.
+/**
+ * Compass dial — tap recenters map on GPS (same as old my-location button).
  */
 @Composable
 private fun CompassRoseWidget(
     degrees: Float,
-    contentDescription: String, // Description like "Compass, 45 degrees"
+    gpsOk: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val surface = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
     val onSurface = MaterialTheme.colorScheme.onSurface
     val northRed = Color(0xFFE53935)
     val tick = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val ring = if (gpsOk) Color(0xFF1E88E5) else Color(0xFF90A4AE)
 
     Box(
         modifier = modifier
-            .semantics { 
+            .semantics {
                 this.contentDescription = contentDescription
             }
             .shadow(5.dp, CircleShape)
             .clip(CircleShape)
             .background(surface)
-            .border(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape),
+            .border(2.dp, ring.copy(alpha = 0.75f), CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize().padding(6.dp)) {

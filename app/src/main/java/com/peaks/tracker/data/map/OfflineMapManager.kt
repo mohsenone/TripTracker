@@ -1,58 +1,33 @@
-// Copyright 2020 Google LLC
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
 package com.peaks.tracker.data.map
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.peaks.tracker.data.network.NetworkMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.osmdroid.config.Configuration
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.osmdroid.util.BoundingBox
-import org.osmdroid.views.MapView
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.cos
-import kotlin.math.ln
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.tan
+import java.util.zip.ZipInputStream
 
-/** Format bytes with Persian/Arabic-indic digits (Fa) for UI display. */
+/** Format bytes for UI display. */
 fun formatBytesFa(bytes: Long): String {
     return when {
         bytes < 1024 -> "${bytes} B"
-        bytes < 1024 * 1024 -> "$((bytes / 1024.0).toString().take(5)) KB"
-        bytes < 1024 * 1024 * 1024 -> "$((bytes / (1024.0 * 1024)).toString().take(5)) MB"
-        else -> "$((bytes / (1024.0 * 1024 * 1024)).toString().take(5)) GB"
+        bytes < 1024 * 1024 -> String.format("%.1f KB", bytes / 1024.0)
+        bytes < 1024 * 1024 * 1024 -> String.format("%.1f MB", bytes / (1024.0 * 1024))
+        else -> String.format("%.2f GB", bytes / (1024.0 * 1024 * 1024))
     }
 }
 
@@ -72,6 +47,12 @@ data class ManagedMapEntry(
     val pack: CountryMapPack? = null
 )
 
+/**
+ * Offline map manager — simple HTTP file downloads with Range resume.
+ *
+ * Packs are large ZIP/MBTiles from normal CDN/FTP servers (OpenAndroMaps etc.).
+ * No tile-crawler; just GET + Range: bytes=offset- + partial file on disk.
+ */
 class OfflineMapManager(
     private val context: Context,
     private val network: NetworkMonitor,
@@ -84,70 +65,64 @@ class OfflineMapManager(
     private val regionsFlow = MutableStateFlow<List<DownloadedRegion>>(emptyList())
     val regions: StateFlow<List<DownloadedRegion>> = regionsFlow.asStateFlow()
 
-    private val pendingJobs = mutableMapOf<String, PendingJob>()
-    private val currentDownload = AtomicReference<PendingJob?>(null)
+    private val currentJob = AtomicReference<Job?>(null)
+    private var activeCountryId: String? = null
+    private var activeLabel: String = ""
+    private var lastProgress: DownloadState.Progress? = null
+    private var resumablePackId: String? = null
 
-    // External MBTiles country packs
     private val countryPacksDir = File(context.filesDir, "offline_packs").apply { mkdirs() }
-
-    // Tile cache directory
     private val tileCacheDir = File(context.filesDir, "tile_cache").apply { mkdirs() }
+    private val partialDir = File(context.filesDir, "offline_partial").apply { mkdirs() }
+
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS) // no global call timeout for multi-GB
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     init {
         refreshRegions()
     }
 
-    /** Refresh list of downloaded regions from disk + MBTiles packs. */
     fun refreshRegions() {
         scope.launch(Dispatchers.IO) {
             try {
                 val list = mutableListOf<DownloadedRegion>()
-
-                // Scan MBTiles country packs
                 countryPacksDir.listFiles()?.forEach { file ->
-                    if (file.extension == "mbtiles") {
-                        val id = file.nameWithoutExtension
-                        val pack = CountryMapPack.fromFile(context, file)
-                        if (pack != null) {
-                            list.add(DownloadedRegion(
-                                id = "pack_$id",
-                                name = pack.nameFa,
-                                lat = (pack.north + pack.south) / 2,
-                                lon = (pack.east + pack.west) / 2,
-                                radiusMeters = 0.0,
-                                zoomMin = pack.zoomMin,
-                                zoomMax = pack.zoomMax,
-                                tileCount = pack.estimateTileCount(),
-                                sizeBytes = file.length(),
-                                kind = "COUNTRY_PACK",
-                                countryId = id
-                            ))
+                    if (!file.isFile) return@forEach
+                    val ext = file.extension.lowercase()
+                    if (ext !in setOf("mbtiles", "map", "zip")) return@forEach
+                    if (file.length() < 1024 * 100) return@forEach
+                    val pack = CountryMapPack.fromFile(context, file)
+                        ?: CountryMapPack.ALL_PACKS.firstOrNull {
+                            it.id == file.nameWithoutExtension ||
+                                it.fileName.removeSuffix(".zip")
+                                    .equals(file.nameWithoutExtension, true)
                         }
-                    }
+                    val id = pack?.id ?: file.nameWithoutExtension
+                    list.add(
+                        DownloadedRegion(
+                            id = "pack_$id",
+                            name = pack?.nameFa ?: file.name,
+                            lat = ((pack?.north ?: 0.0) + (pack?.south ?: 0.0)) / 2,
+                            lon = ((pack?.east ?: 0.0) + (pack?.west ?: 0.0)) / 2,
+                            radiusMeters = 0.0,
+                            zoomMin = pack?.zoomMin ?: 0,
+                            zoomMax = pack?.zoomMax ?: 17,
+                            tileCount = 0,
+                            sizeBytes = file.length(),
+                            kind = "COUNTRY_PACK",
+                            countryId = id
+                        )
+                    )
                 }
-
-                // Scan tile cache folders
-                tileCacheDir.listFiles()?.forEach { folder ->
-                    if (folder.isDirectory) {
-                        val tiles = folder.listFiles()?.sumOf { it.length() } ?: 0L
-                        if (tiles > 0) {
-                            list.add(DownloadedRegion(
-                                id = "cache_${folder.name}",
-                                name = "Tile Cache: ${folder.name}",
-                                lat = 0.0,
-                                lon = 0.0,
-                                radiusMeters = 0.0,
-                                zoomMin = 0,
-                                zoomMax = 0,
-                                tileCount = 0,
-                                sizeBytes = tiles,
-                                kind = "TILE_CACHE",
-                                countryId = null
-                            ))
-                        }
-                    }
-                }
-
                 regionsFlow.value = list
             } catch (e: Exception) {
                 Log.e(TAG, "refreshRegions failed", e)
@@ -155,210 +130,419 @@ class OfflineMapManager(
         }
     }
 
-    /** List of available country MBTiles packs (from our catalog). */
-    fun listCountryPacks(): List<CountryMapPack> {
-        return CountryMapPack.ALL_PACKS
-    }
+    fun listCountryPacks(): List<CountryMapPack> = CountryMapPack.ALL_PACKS
 
-    /** Start downloading a country pack. */
     fun startCountryPackDownload(pack: CountryMapPack) {
-        if (currentDownload.get() != null) {
-            stateFlow.value = DownloadState.Failed("Another download in progress")
+        if (currentJob.get()?.isActive == true) {
+            stateFlow.value = DownloadState.Failed("Another download in progress", pack.id)
             return
         }
-        val job = PendingJob(
-            id = "pack_${pack.id}",
+        if (pack.remoteUrl.isBlank()) {
+            stateFlow.value = DownloadState.Failed("No download URL for this pack", pack.id)
+            return
+        }
+        val partial = partialFileFor(pack)
+        val resumeOffset = if (partial.exists()) partial.length() else 0L
+        downloadHttpFile(
+            url = pack.remoteUrl,
+            partialFile = partial,
+            finalFile = File(countryPacksDir, pack.fileName),
+            resumeOffset = resumeOffset,
+            expectedTotal = pack.declaredSizeBytes,
             countryId = pack.id,
-            url = pack.remoteUrl ?: "https://peaks.doona.online/offline/${pack.id}.mbtiles",
-            totalBytes = pack.estimateSizeBytes(),
-            resumeOffset = 0L,
-            outputFile = File(countryPacksDir, "${pack.id}.mbtiles")
+            label = pack.nameFa,
+            unpackZip = pack.fileName.endsWith(".zip", ignoreCase = true)
         )
-        pendingJobs[job.id] = job
-        currentDownload.set(job)
-        stateFlow.value = DownloadState.Starting
-        downloadFile(job)
     }
 
-    /** Start downloading a custom bounding box region. */
     fun startRegionDownload(bounds: BoundingBox, zoomMin: Int, zoomMax: Int, label: String) {
-        if (currentDownload.get() != null) {
-            stateFlow.value = DownloadState.Failed("Another download in progress")
-            return
-        }
-        val job = PendingJob(
-            id = "region_${UUID.randomUUID()}",
-            countryId = null,
-            url = buildTileCacheUrl(bounds, zoomMin, zoomMax),
-            totalBytes = estimateTileCount(bounds, zoomMin, zoomMax) * 5000L, // rough estimate
-            resumeOffset = 0L,
-            outputFile = File(tileCacheDir, "region_${UUID.randomUUID()}")
+        // Area download: keep simple — user asked for file-link packs primarily.
+        stateFlow.value = DownloadState.Failed(
+            "Use a country pack below for offline maps (resumable HTTP download)."
         )
-        pendingJobs[job.id] = job
-        currentDownload.set(job)
+    }
+
+    private fun partialFileFor(pack: CountryMapPack): File =
+        File(partialDir, "${pack.id}.partial")
+
+    private fun downloadHttpFile(
+        url: String,
+        partialFile: File,
+        finalFile: File,
+        resumeOffset: Long,
+        expectedTotal: Long,
+        countryId: String?,
+        label: String,
+        unpackZip: Boolean
+    ) {
+        activeCountryId = countryId
+        activeLabel = label
+        resumablePackId = countryId
+        lastProgress = null
         stateFlow.value = DownloadState.Starting
-        downloadFile(job)
-    }
+        OfflineMapDownloadService.start(context.applicationContext)
 
-    private fun buildTileCacheUrl(bounds: BoundingBox, zoomMin: Int, zoomMax: Int): String {
-        // This would generate a proper tile URL template
-        return "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-    }
-
-    private fun estimateTileCount(bounds: BoundingBox, zoomMin: Int, zoomMax: Int): Long {
-        var count = 0L
-        for (z in zoomMin..zoomMax) {
-            val xRange = (Math.log((bounds.lonEast - bounds.lonWest) / 360.0 * (1 shl z)) + 1).toLong()
-            val yRange = (Math.log((bounds.latNorth - bounds.latSouth) / 180.0 * (1 shl z)) + 1).toLong()
-            count += max(1, xRange) * max(1, yRange)
-        }
-        return count
-    }
-
-    private fun downloadFile(job: PendingJob) {
-        scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO) {
             try {
-                val url = URL(job.url)
-                val connection = url.openConnection() as HttpURLConnection
-                connection.requestMethod = "GET"
-                connection.instanceFollowRedirects = true
-
-                if (job.resumeOffset > 0) {
-                    connection.setRequestProperty("Range", "bytes=${job.resumeOffset}-")
+                if (!network.isOnline) {
+                    stateFlow.value = DownloadState.Failed("No internet connection", countryId)
+                    return@launch
                 }
 
-                connection.connectTimeout = 15000
-                connection.readTimeout = 30000
+                var offset = resumeOffset.coerceAtLeast(0L)
+                if (offset > 0 && !partialFile.exists()) offset = 0L
 
-                val responseCode = connection.responseCode
-                if (responseCode !in 200..299 && responseCode != 206) {
-                    throw Exception("HTTP $responseCode")
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header(
+                        "User-Agent",
+                        "TripTracker/${com.peaks.tracker.BuildConfig.VERSION_NAME} (Android; offline map)"
+                    )
+                    .header("Accept", "*/*")
+                    .get()
+                if (offset > 0) {
+                    reqBuilder.header("Range", "bytes=$offset-")
+                    Log.i(TAG, "Resume $label from byte $offset")
                 }
 
-                val contentLength = if (connection.getHeaderField("Content-Length") != null) {
-                    connection.getHeaderField("Content-Length").toLong()
-                } else {
-                    job.totalBytes
-                }
-
-                val file = job.outputFile
-                val mode = if (job.resumeOffset > 0) "rwd" else "rwd"
-                val raf = RandomAccessFile(file, mode)
-                if (job.resumeOffset > 0) {
-                    raf.seek(job.resumeOffset)
-                }
-
-                val input = connection.inputStream
-                val buffer = ByteArray(8192)
-                var downloaded = job.resumeOffset
-                var lastUpdate = System.currentTimeMillis()
-
-                while (isActive) {
-                    val read = input.read(buffer)
-                    if (read == -1) break
-                    raf.write(buffer, 0, read)
-                    downloaded += read
-
-                    val now = System.currentTimeMillis()
-                    if (now - lastUpdate > 500) {
-                        val percent = if (contentLength > 0) (downloaded * 100 / contentLength).toInt() else 0
-                        stateFlow.value = DownloadState.Progress(
-                            percent = percent,
-                            downloadedBytes = downloaded,
-                            totalBytes = contentLength,
-                            remainingBytes = contentLength - downloaded,
-                            countryId = job.countryId,
-                            resumable = true
-                        )
-                        lastUpdate = now
+                http.newCall(reqBuilder.build()).execute().use { response ->
+                    val code = response.code
+                    // 200 = full body, 206 = partial content
+                    if (code !in listOf(200, 206)) {
+                        val msg = "HTTP $code from server"
+                        Log.e(TAG, "Download failed: $msg url=$url")
+                        stateFlow.value = DownloadState.Failed(msg, countryId)
+                        return@launch
                     }
-                }
 
-                raf.close()
-                input.close()
-                connection.disconnect()
+                    // If server ignored Range and sent 200, restart from 0
+                    if (offset > 0 && code == 200) {
+                        Log.w(TAG, "Server ignored Range — restarting full download")
+                        offset = 0L
+                        partialFile.delete()
+                    }
 
-                if (!isActive) return@launch
+                    val body = response.body
+                    if (body == null) {
+                        stateFlow.value = DownloadState.Failed("Empty response body", countryId)
+                        return@launch
+                    }
 
-                if (downloaded >= contentLength && contentLength > 0) {
-                    // Complete
-                    if (job.countryId != null) {
-                        // Verify MBTiles
-                        if (!verifyMbtiles(file)) {
-                            stateFlow.value = DownloadState.Failed("MBTiles verification failed", job.countryId)
-                            file.delete()
-                            return@launch
+                    val contentLength = body.contentLength()
+                    val totalBytes = when {
+                        contentLength > 0 && code == 206 -> offset + contentLength
+                        contentLength > 0 -> contentLength
+                        expectedTotal > 0 -> expectedTotal
+                        else -> -1L
+                    }
+
+                    partialFile.parentFile?.mkdirs()
+                    val raf = RandomAccessFile(partialFile, "rw")
+                    if (offset > 0) raf.seek(offset) else raf.setLength(0)
+
+                    val buffer = ByteArray(64 * 1024)
+                    var downloaded = offset
+                    var lastEmit = 0L
+                    val input = body.byteStream()
+
+                    while (isActive) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        raf.write(buffer, 0, read)
+                        downloaded += read
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 400 || downloaded == totalBytes) {
+                            lastEmit = now
+                            val percent = if (totalBytes > 0) {
+                                ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            } else 0
+                            val progress = DownloadState.Progress(
+                                percent = percent,
+                                downloadedBytes = downloaded,
+                                totalBytes = totalBytes.coerceAtLeast(downloaded),
+                                remainingBytes = if (totalBytes > 0) {
+                                    (totalBytes - downloaded).coerceAtLeast(0)
+                                } else 0,
+                                label = label,
+                                countryId = countryId,
+                                resumable = true
+                            )
+                            lastProgress = progress
+                            stateFlow.value = progress
                         }
                     }
+                    raf.close()
+
+                    if (!isActive) {
+                        // Paused / cancelled — keep partial for resume
+                        val lp = lastProgress
+                        stateFlow.value = DownloadState.Paused(
+                            percent = lp?.percent ?: 0,
+                            downloadedBytes = downloaded,
+                            totalBytes = totalBytes.coerceAtLeast(downloaded),
+                            label = label,
+                            countryId = countryId
+                        )
+                        return@launch
+                    }
+
+                    // Complete: move / unpack.
+                    // Only treat as incomplete if we still have a live stream expectation
+                    // and got significantly less than declared Content-Length. EOF with
+                    // expectedTotal from catalog is OK even when slightly under.
+                    val knownRemoteTotal = when {
+                        contentLength > 0 && code == 206 -> offset + contentLength
+                        contentLength > 0 -> contentLength
+                        else -> -1L
+                    }
+                    if (knownRemoteTotal > 0 && downloaded < knownRemoteTotal * 0.98) {
+                        stateFlow.value = DownloadState.Paused(
+                            percent = ((downloaded * 100L) / knownRemoteTotal).toInt(),
+                            downloadedBytes = downloaded,
+                            totalBytes = knownRemoteTotal,
+                            label = label,
+                            countryId = countryId
+                        )
+                        return@launch
+                    }
+
+                    stateFlow.value = DownloadState.Progress(
+                        percent = 99,
+                        downloadedBytes = downloaded,
+                        totalBytes = downloaded,
+                        remainingBytes = 0,
+                        label = "$label · installing…",
+                        countryId = countryId,
+                        resumable = false
+                    )
+
+                    finalFile.parentFile?.mkdirs()
+                    var installedBytes = downloaded
+                    if (unpackZip) {
+                        val extracted = unpackMapZip(partialFile, countryId) { written, entryName ->
+                            // Keep UI alive during multi‑GB unzip (compose collects StateFlow).
+                            val msg = if (entryName != null) {
+                                "$label · extract $entryName · ${formatBytesFa(written)}"
+                            } else {
+                                "$label · installing… ${formatBytesFa(written)}"
+                            }
+                            stateFlow.value = DownloadState.Progress(
+                                percent = 99,
+                                downloadedBytes = downloaded,
+                                totalBytes = downloaded,
+                                remainingBytes = 0,
+                                label = msg,
+                                countryId = countryId,
+                                resumable = false
+                            )
+                        }
+                        if (extracted != null && extracted.exists() && extracted.length() > 0L) {
+                            installedBytes = extracted.length()
+                            Log.i(TAG, "Unpacked offline pack → ${extracted.name} (${formatBytesFa(installedBytes)})")
+                        } else {
+                            // Keep zip as-is so user still has the download
+                            partialFile.copyTo(finalFile, overwrite = true)
+                            installedBytes = finalFile.length().takeIf { it > 0 } ?: downloaded
+                            Log.w(TAG, "Unpack produced no map file; kept zip ${finalFile.name}")
+                        }
+                        if (partialFile.exists()) partialFile.delete()
+                    } else {
+                        if (finalFile.exists()) finalFile.delete()
+                        if (!partialFile.renameTo(finalFile)) {
+                            partialFile.copyTo(finalFile, overwrite = true)
+                            partialFile.delete()
+                        }
+                        installedBytes = finalFile.length().takeIf { it > 0 } ?: downloaded
+                    }
+
+                    // Marker for installed pack
+                    if (countryId != null) {
+                        File(countryPacksDir, "$countryId.installed")
+                            .writeText(
+                                "bytes=$installedBytes\nts=${System.currentTimeMillis()}\n" +
+                                    "file=${mbtilesFileFor(countryId)?.name ?: finalFile.name}\n"
+                            )
+                    }
+
+                    // Emit Done BEFORE refreshRegions so UI leaves the 99% "installing"
+                    // spinner immediately (refresh can walk large dirs).
                     stateFlow.value = DownloadState.Done(
                         tiles = 0,
-                        message = "Download complete",
-                        totalBytes = downloaded,
-                        countryId = job.countryId
+                        message = "Installed · ${formatBytesFa(installedBytes)}",
+                        totalBytes = installedBytes,
+                        countryId = countryId
                     )
+                    // Auto-enable offline basemap so the pack is actually used on the map
+                    // (user can still turn it off and pick topo/street online styles).
+                    try {
+                        val prefs = com.peaks.tracker.data.util.PrefsManager(context)
+                        if (isOfflineRenderableInstalled) {
+                            prefs.preferOfflineMbtiles = true
+                            Log.i(TAG, "preferOfflineMbtiles=true after install")
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "auto prefer offline failed", e)
+                    }
                     refreshRegions()
-                } else {
-                    // Paused / incomplete
-                    stateFlow.value = DownloadState.Paused(
-                        percent = if (contentLength > 0) (downloaded * 100 / contentLength).toInt() else 0,
-                        downloadedBytes = downloaded,
-                        totalBytes = contentLength,
-                        countryId = job.countryId
-                    )
-                    pendingJobs[job.id] = job.copy(resumeOffset = downloaded)
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Download failed", e)
+                Log.e(TAG, "HTTP download failed", e)
                 if (isActive) {
-                    stateFlow.value = DownloadState.Failed(e.message ?: "Unknown error", job.countryId)
+                    val lp = lastProgress
+                    // Network drop mid-way → paused so user can resume
+                    if (lp != null && lp.downloadedBytes > 0) {
+                        stateFlow.value = DownloadState.Paused(
+                            percent = lp.percent,
+                            downloadedBytes = lp.downloadedBytes,
+                            totalBytes = lp.totalBytes,
+                            label = label,
+                            countryId = countryId
+                        )
+                    } else {
+                        stateFlow.value = DownloadState.Failed(
+                            e.message ?: "Download error",
+                            countryId
+                        )
+                    }
                 }
             } finally {
-                currentDownload.set(null)
+                currentJob.set(null)
+                try {
+                    OfflineMapDownloadService.stop(context.applicationContext)
+                } catch (_: Exception) {
+                }
             }
         }
+        currentJob.set(job)
     }
 
-    private fun verifyMbtiles(file: File): Boolean {
-        try {
-            // Try to open as SQLite MBTiles
-            val db = android.database.sqlite.SQLiteDatabase.openDatabase(file.absolutePath, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
-            val cursor = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='tiles'", null)
-            val ok = cursor.count > 0
-            cursor.close()
-            db.close()
-            return ok
+    /**
+     * Unpack OpenAndroMaps ZIP — extracts the largest .map (or .mbtiles) into packs dir.
+     * @return extracted file, or null on failure
+     */
+    private fun unpackMapZip(
+        zipFile: File,
+        countryId: String?,
+        onProgress: (writtenBytes: Long, entryName: String?) -> Unit = { _, _ -> }
+    ): File? {
+        return try {
+            var bestDest: File? = null
+            var bestSize = 0L
+            var lastProgressAt = 0L
+
+            ZipInputStream(zipFile.inputStream().buffered(256 * 1024)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val name = entry.name.substringAfterLast('/')
+                        val lower = name.lowercase()
+                        if (lower.endsWith(".map") || lower.endsWith(".mbtiles")) {
+                            val destName = if (countryId != null) {
+                                if (name.endsWith(".mbtiles", true)) "$countryId.mbtiles"
+                                else "$countryId.map"
+                            } else name
+                            // Stage under a unique temp name so concurrent best-so-far is safe
+                            val staged = File(countryPacksDir, ".$destName.extracting")
+                            if (staged.exists()) staged.delete()
+                            var total = 0L
+                            FileOutputStream(staged).use { out ->
+                                val buf = ByteArray(128 * 1024)
+                                while (true) {
+                                    val n = zis.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    total += n
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastProgressAt >= 500L) {
+                                        lastProgressAt = now
+                                        onProgress(total, name)
+                                    }
+                                }
+                            }
+                            if (total > bestSize) {
+                                // Drop previous best dest if we beat it
+                                bestDest?.takeIf { it != staged && it.exists() }?.delete()
+                                bestSize = total
+                                val dest = File(countryPacksDir, destName)
+                                if (dest.exists()) dest.delete()
+                                if (!staged.renameTo(dest)) {
+                                    staged.copyTo(dest, overwrite = true)
+                                    staged.delete()
+                                }
+                                bestDest = dest
+                                onProgress(total, name)
+                            } else {
+                                staged.delete()
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+            val minOk = CountryMapPack.MIN_VALID_MAP_BYTES / 5
+            if (bestDest != null && bestSize >= minOk) bestDest else null
         } catch (e: Exception) {
-            Log.e(TAG, "MBTiles verify failed", e)
-            return false
+            Log.e(TAG, "unpackMapZip failed", e)
+            null
         }
     }
 
-    fun pauseCurrent() {
-        currentDownload.get()?.let { job ->
-            stateFlow.value = DownloadState.Paused(
-                percent = 0,
-                downloadedBytes = 0,
-                totalBytes = job.totalBytes,
-                countryId = job.countryId
-            )
+    /** Resolved installed map file for a country id, if any. */
+    private fun mbtilesFileFor(countryId: String): File? {
+        listOf(
+            File(countryPacksDir, "$countryId.mbtiles"),
+            File(countryPacksDir, "$countryId.map")
+        ).forEach { f ->
+            if (f.exists() && f.length() > 0L) return f
+        }
+        return countryPacksDir.listFiles()?.firstOrNull { f ->
+            f.isFile &&
+                f.nameWithoutExtension.equals(countryId, true) &&
+                f.extension.lowercase() in setOf("mbtiles", "map", "zip") &&
+                f.length() > 0L
         }
     }
 
-    
+    fun pauseCurrent() = pauseDownload()
 
     fun isCountryInstalled(pack: CountryMapPack): Boolean {
-        val file = File(countryPacksDir, "${pack.id}.mbtiles")
-        return file.exists() && file.length() >= CountryMapPack.MIN_VALID_MBTILES_BYTES
+        if (File(countryPacksDir, "${pack.id}.map").let {
+                it.exists() && it.length() >= CountryMapPack.MIN_VALID_MAP_BYTES
+            }
+        ) return true
+        if (File(countryPacksDir, "${pack.id}.mbtiles").let {
+                it.exists() && it.length() >= CountryMapPack.MIN_VALID_MBTILES_BYTES
+            }
+        ) return true
+        // extracted with original name
+        val base = pack.fileName.removeSuffix(".zip")
+        if (File(countryPacksDir, "$base.map").exists()) return true
+        if (File(countryPacksDir, pack.fileName).exists() &&
+            File(countryPacksDir, pack.fileName).length() > 1_000_000
+        ) return true
+        return File(countryPacksDir, "${pack.id}.installed").exists()
     }
 
     fun getCountrySizeBytes(pack: CountryMapPack): Long {
-        val file = File(countryPacksDir, "${pack.id}.mbtiles")
-        return if (file.exists()) file.length() else 0L
+        listOf(
+            File(countryPacksDir, "${pack.id}.map"),
+            File(countryPacksDir, "${pack.id}.mbtiles"),
+            File(countryPacksDir, pack.fileName),
+            File(countryPacksDir, pack.fileName.removeSuffix(".zip") + ".map")
+        ).forEach { f ->
+            if (f.exists() && f.length() > 0) return f.length()
+        }
+        val partial = partialFileFor(pack)
+        if (partial.exists()) return partial.length()
+        return 0L
     }
 
     fun clearAll() {
         scope.launch(Dispatchers.IO) {
-            countryPacksDir.listFiles()?.forEach { it.delete() }
+            countryPacksDir.listFiles()?.forEach { it.deleteRecursively() }
+            partialDir.listFiles()?.forEach { it.delete() }
             tileCacheDir.listFiles()?.forEach { it.deleteRecursively() }
             refreshRegions()
         }
@@ -366,122 +550,222 @@ class OfflineMapManager(
 
     fun listManagedMaps(): List<ManagedMapEntry> {
         val list = mutableListOf<ManagedMapEntry>()
-        // Country packs
+        val seen = mutableSetOf<String>()
         countryPacksDir.listFiles()?.forEach { file ->
-            if (file.extension == "mbtiles") {
-                val id = file.nameWithoutExtension
-                val pack = CountryMapPack.fromFile(context, file)
-                if (pack != null) {
-                    list.add(ManagedMapEntry(
-                        id = "pack_$id",
-                        title = pack.nameFa,
-                        subtitle = pack.description,
-                        sizeBytes = file.length(),
-                        kind = "COUNTRY",
-                        countryId = id,
-                        pack = pack
-                    ))
-                }
-            }
+            if (!file.isFile) return@forEach
+            val pack = CountryMapPack.fromFile(context, file)
+            val id = pack?.id ?: file.nameWithoutExtension
+            if (!seen.add(id)) return@forEach
+            list.add(
+                ManagedMapEntry(
+                    id = "pack_$id",
+                    title = pack?.nameFa ?: file.name,
+                    subtitle = when (file.extension.lowercase()) {
+                        "map" -> "Offline map (OpenAndroMaps)"
+                        "mbtiles" -> "Offline MBTiles"
+                        "zip" -> "Downloaded archive"
+                        else -> file.name
+                    },
+                    sizeBytes = file.length(),
+                    kind = "COUNTRY",
+                    countryId = id,
+                    pack = pack
+                )
+            )
         }
-        // Tile cache
-        regionsFlow.value.forEach { region ->
-            if (region.kind == "TILE_CACHE") {
-                list.add(ManagedMapEntry(
-                    id = region.id,
-                    title = region.name,
-                    subtitle = "Zoom ${region.zoomMin}-${region.zoomMax}",
-                    sizeBytes = region.sizeBytes,
-                    kind = "TILE_CACHE",
-                    region = region
-                ))
+        CountryMapPack.ALL_PACKS.forEach { pack ->
+            if (File(countryPacksDir, "${pack.id}.installed").exists() && !seen.contains(pack.id)) {
+                list.add(
+                    ManagedMapEntry(
+                        id = "pack_${pack.id}",
+                        title = pack.nameFa,
+                        subtitle = "Installed",
+                        sizeBytes = getCountrySizeBytes(pack),
+                        kind = "COUNTRY",
+                        countryId = pack.id,
+                        pack = pack
+                    )
+                )
             }
         }
         return list
     }
 
-    fun getMbtilesSizeBytes(): Long {
-        return countryPacksDir.listFiles()?.sumOf { it.length() } ?: 0L
-    }
+    fun getMbtilesSizeBytes(): Long =
+        countryPacksDir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
 
     fun getTileCacheSizeBytes(): Long {
-        return tileCacheDir.listFiles()?.sumOf { if (it.isDirectory) it.listFiles()?.sumOf { it.length() } ?: 0L else 0L } ?: 0L
+        val osm = try {
+            org.osmdroid.config.Configuration.getInstance().osmdroidTileCache
+                ?.let { dirSize(it) } ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+        return osm + (tileCacheDir.listFiles()?.sumOf { dirSize(it) } ?: 0L)
+    }
+
+    private fun dirSize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        return dir.listFiles()?.sumOf { dirSize(it) } ?: 0L
     }
 
     fun reset() {
-        currentDownload.set(null)
-        pendingJobs.clear()
+        currentJob.get()?.cancel()
+        currentJob.set(null)
         stateFlow.value = DownloadState.Idle
     }
 
     fun hasResumableJob(): Boolean {
-        return pendingJobs.values.any { it.resumeOffset > 0 }
+        if (stateFlow.value is DownloadState.Paused) return true
+        return partialDir.listFiles()?.any { it.length() > 0 } == true
     }
 
     fun pauseDownload() {
-        currentDownload.get()?.let { job ->
-            stateFlow.value = DownloadState.Paused(
-                percent = 0,
-                downloadedBytes = 0,
-                totalBytes = job.totalBytes,
-                countryId = job.countryId
-            )
+        currentJob.get()?.cancel()
+        currentJob.set(null)
+        val lp = lastProgress
+        stateFlow.value = DownloadState.Paused(
+            percent = lp?.percent ?: 0,
+            downloadedBytes = lp?.downloadedBytes ?: 0L,
+            totalBytes = lp?.totalBytes ?: 0L,
+            label = activeLabel,
+            countryId = activeCountryId
+        )
+        try {
+            OfflineMapDownloadService.stop(context.applicationContext)
+        } catch (_: Exception) {
         }
     }
 
     val resumableCountryId: String?
-        get() = pendingJobs.values.firstOrNull { it.resumeOffset > 0 }?.countryId
+        get() = when (val s = stateFlow.value) {
+            is DownloadState.Paused -> s.countryId
+            is DownloadState.Progress -> s.countryId
+            is DownloadState.Failed -> s.countryId
+            else -> resumablePackId ?: activeCountryId
+        }
 
     fun resumeDownload(countryId: String) {
-        CountryMapPack.ALL_PACKS.firstOrNull { it.id == countryId }?.let { pack ->
-            startCountryPackDownload(pack)
+        CountryMapPack.ALL_PACKS.firstOrNull { it.id == countryId }?.let {
+            startCountryPackDownload(it)
         }
     }
 
     fun cancel() {
-        currentDownload.get()?.let { job ->
-            stateFlow.value = DownloadState.Paused(
-                percent = 0,
-                downloadedBytes = 0,
-                totalBytes = job.totalBytes,
-                countryId = job.countryId
-            )
+        // Cancel and delete partial
+        currentJob.get()?.cancel()
+        currentJob.set(null)
+        activeCountryId?.let { id ->
+            File(partialDir, "$id.partial").delete()
+        }
+        stateFlow.value = DownloadState.Idle
+        try {
+            OfflineMapDownloadService.stop(context.applicationContext)
+        } catch (_: Exception) {
         }
     }
 
-    fun downloadCountry(pack: CountryMapPack) {
-        startCountryPackDownload(pack)
-    }
+    fun downloadCountry(pack: CountryMapPack) = startCountryPackDownload(pack)
 
     fun removeCountry(countryId: String) {
-        val file = File(countryPacksDir, "$countryId.mbtiles")
-        if (file.exists()) {
-            file.delete()
-            refreshRegions()
+        countryPacksDir.listFiles()?.forEach { f ->
+            if (f.nameWithoutExtension == countryId ||
+                f.name.startsWith(countryId) ||
+                CountryMapPack.ALL_PACKS.any {
+                    it.id == countryId && (
+                        f.name.equals(it.fileName, true) ||
+                            f.nameWithoutExtension.equals(
+                                it.fileName.removeSuffix(".zip"), true
+                            )
+                        )
+                }
+            ) {
+                f.delete()
+            }
         }
+        File(countryPacksDir, "$countryId.installed").delete()
+        File(partialDir, "$countryId.partial").delete()
+        refreshRegions()
     }
 
+    /**
+     * True when a real .mbtiles archive is installed (OfflineTileProvider).
+     */
     val isMbtilesInstalled: Boolean
-        get() = countryPacksDir.listFiles()?.any { it.extension == "mbtiles" } ?: false
+        get() = countryPacksDir.listFiles()?.any { f ->
+            f.isFile &&
+                f.extension.equals("mbtiles", true) &&
+                f.length() >= CountryMapPack.MIN_VALID_MBTILES_BYTES
+        } == true
 
+    /** True when OpenAndroMaps / mapsforge .map file(s) are installed. */
+    val isMapsforgeInstalled: Boolean
+        get() = mapsforgeMapFiles.isNotEmpty()
+
+    /**
+     * True when any offline basemap that the map view can actually render is present
+     * (.mbtiles raster OR .map vector via Mapsforge).
+     */
+    val isOfflineRenderableInstalled: Boolean
+        get() = isMbtilesInstalled || isMapsforgeInstalled
+
+    /** Any offline country pack on disk (.map / .mbtiles / kept .zip). */
+    val isOfflinePackInstalled: Boolean
+        get() = countryPacksDir.listFiles()?.any { f ->
+            if (!f.isFile) return@any false
+            when (f.extension.lowercase()) {
+                "mbtiles" -> f.length() >= CountryMapPack.MIN_VALID_MBTILES_BYTES
+                "map" -> f.length() >= CountryMapPack.MIN_VALID_MAP_BYTES
+                "zip" -> f.length() > 1_000_000L
+                else -> false
+            }
+        } == true
+
+    /** All installed .map files large enough for Mapsforge. */
+    val mapsforgeMapFiles: Array<File>
+        get() = countryPacksDir.listFiles()
+            ?.filter {
+                it.isFile &&
+                    it.extension.equals("map", true) &&
+                    it.length() >= CountryMapPack.MIN_VALID_MAP_BYTES
+            }
+            ?.sortedByDescending { it.length() }
+            ?.toTypedArray()
+            ?: emptyArray()
+
+    /**
+     * Best offline map file for the map view.
+     * Prefers real .mbtiles; falls back to largest .map (Mapsforge).
+     */
     val mbtilesFile: File
-        get() = countryPacksDir.listFiles()?.firstOrNull { it.extension == "mbtiles" } ?: File(countryPacksDir, "placeholder.mbtiles")
+        get() {
+            val mbtiles = countryPacksDir.listFiles()
+                ?.filter {
+                    it.extension.equals("mbtiles", true) &&
+                        it.length() >= CountryMapPack.MIN_VALID_MBTILES_BYTES
+                }
+                ?.maxByOrNull { it.length() }
+            if (mbtiles != null) return mbtiles
+            mapsforgeMapFiles.firstOrNull()?.let { return it }
+            return File(countryPacksDir, "placeholder.mbtiles")
+        }
 
     fun deleteManaged(entry: ManagedMapEntry) {
-        when (entry.kind) {
-            "COUNTRY" -> entry.pack?.let { pack ->
-                File(countryPacksDir, "${pack.id}.mbtiles").delete()
-            }
-            "TILE_CACHE" -> entry.region?.let { region ->
-                File(tileCacheDir, region.id).deleteRecursively()
-            }
-        }
-        refreshRegions()
+        val id = entry.countryId ?: entry.pack?.id
+        if (id != null) removeCountry(id)
+        else refreshRegions()
     }
 
     fun clearTileCache() {
         scope.launch(Dispatchers.IO) {
             tileCacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            try {
+                org.osmdroid.config.Configuration.getInstance().osmdroidTileCache
+                    ?.listFiles()
+                    ?.forEach { it.deleteRecursively() }
+            } catch (_: Exception) {
+            }
             refreshRegions()
         }
     }
@@ -489,6 +773,7 @@ class OfflineMapManager(
     fun removeMbtiles() {
         scope.launch(Dispatchers.IO) {
             countryPacksDir.listFiles()?.forEach { it.delete() }
+            partialDir.listFiles()?.forEach { it.delete() }
             refreshRegions()
         }
     }

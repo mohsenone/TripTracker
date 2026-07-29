@@ -1428,8 +1428,9 @@ private fun SettingsPage(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        SettingsSwitch(stringResource(R.string.widget_my_location), widgetMyLocation, onWidgetMyLocation)
+        // Compass doubles as my-location control (separate location button removed)
         SettingsSwitch(stringResource(R.string.widget_compass), widgetCompass, onWidgetCompass)
+        SettingsSwitch(stringResource(R.string.widget_my_location), widgetMyLocation, onWidgetMyLocation)
         SettingsSwitch(stringResource(R.string.widget_altitude), widgetAltitude, onWidgetAltitude)
         SettingsSwitch(stringResource(R.string.widget_speed), widgetSpeed, onWidgetSpeed)
 

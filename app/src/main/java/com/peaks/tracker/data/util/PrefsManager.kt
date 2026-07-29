@@ -63,13 +63,16 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean(KEY_ONBOARDING, false)
         set(value) = prefs.edit().putBoolean(KEY_ONBOARDING, value).apply()
 
-    /** Map HUD widgets default OFF — user enables from Settings. */
+    /**
+     * Map HUD widgets. My-location + compass default ON (v2.13) so the
+     * compass-powered location control is always available out of the box.
+     */
     var widgetMyLocation: Boolean
-        get() = prefs.getBoolean(KEY_W_MYLOC, false)
+        get() = prefs.getBoolean(KEY_W_MYLOC, true)
         set(value) = prefs.edit().putBoolean(KEY_W_MYLOC, value).apply()
 
     var widgetCompass: Boolean
-        get() = prefs.getBoolean(KEY_W_COMPASS, false)
+        get() = prefs.getBoolean(KEY_W_COMPASS, true)
         set(value) = prefs.edit().putBoolean(KEY_W_COMPASS, value).apply()
 
     var widgetAltitude: Boolean
@@ -104,9 +107,13 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean(KEY_TERRAIN_3D, true)
         set(value) = prefs.edit().putBoolean(KEY_TERRAIN_3D, value).apply()
 
-    /** Prefer installed MBTiles over online tile sources when available. */
+    /**
+     * Prefer a real .mbtiles archive over online tile sources when available.
+     * Default OFF — OpenAndroMaps country packs are .map (not MBTiles); leaving this
+     * on with a non-MBTiles pack used to force one basemap and break topo/street styles.
+     */
     var preferOfflineMbtiles: Boolean
-        get() = prefs.getBoolean(KEY_PREFER_MBTILES, true)
+        get() = prefs.getBoolean(KEY_PREFER_MBTILES, false)
         set(value) = prefs.edit().putBoolean(KEY_PREFER_MBTILES, value).apply()
 
     /**
@@ -244,12 +251,12 @@ class PrefsManager(context: Context) {
         private const val KEY_PALETTE = "color_palette"
         private const val KEY_LANGUAGE = "app_language"
         private const val KEY_ONBOARDING = "onboarding_done"
-        // v2 keys: previous defaults were ON and blocked the map; fresh defaults OFF.
-        private const val KEY_W_MYLOC = "widget_my_location_v2"
-        private const val KEY_W_COMPASS = "widget_compass_v2"
-        private const val KEY_W_ALT = "widget_altitude_v2"
-        private const val KEY_W_SPEED = "widget_speed_v2"
-        private const val KEY_W_CORNER = "widget_corner_v2"
+        // v3: my-location + compass default ON (compass-powered location widget).
+        private const val KEY_W_MYLOC = "widget_my_location_v3"
+        private const val KEY_W_COMPASS = "widget_compass_v3"
+        private const val KEY_W_ALT = "widget_altitude_v3"
+        private const val KEY_W_SPEED = "widget_speed_v3"
+        private const val KEY_W_CORNER = "widget_corner_v3"
         private const val KEY_SOS_PHONE = "sos_phone"
         private const val KEY_SOS_MSG = "sos_msg"
         private const val KEY_WALK_SPEED = "walk_speed"
@@ -265,8 +272,8 @@ class PrefsManager(context: Context) {
         private const val KEY_CHECKLIST = "trip_checklist"
         private const val SEP = "|||"
         private const val MAX_HISTORY = 12
-        /** Must match MapTileSources.MAP_IR.name() */
-        const val DEFAULT_MAP_STYLE = "MapIr"
+        /** Must match MapTileSources.OPEN_TOPO_MAP.name() */
+        const val DEFAULT_MAP_STYLE = "OpenTopoMap"
         private const val DEFAULT_SOS_MSG =
             "Emergency! I need help in the mountains. My location:"
 

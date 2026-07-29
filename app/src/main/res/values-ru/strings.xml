@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PeaksTracker</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">Карта</string>
     <string name="search">Поиск</string>
     <string name="tools">Инструменты</string>
@@ -20,7 +20,7 @@
     <string name="skip">Пропустить</string>
     <string name="get_started">Начать</string>
     <string name="done">Готово</string>
-    <string name="tour_welcome_title">Добро пожаловать в PeaksTracker</string>
+    <string name="tour_welcome_title">Добро пожаловать в tripTracker</string>
     <string name="tour_welcome_body">Карты, маршруты и безопасность в походе — онлайн и офлайн.</string>
     <string name="tour_map_title">Исследуйте карту</string>
     <string name="tour_map_body">Масштаб, поиск, стили карты и офлайн-пакеты.</string>

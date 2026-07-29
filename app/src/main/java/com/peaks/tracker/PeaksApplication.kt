@@ -43,6 +43,14 @@ class PeaksApplication : Application() {
         val osmPrefs = getSharedPreferences("osmdroid", Context.MODE_PRIVATE)
         Configuration.getInstance().load(this, osmPrefs)
 
+        // Required once before any MapsForgeTileSource.createFromFiles() (OpenAndroMaps .map).
+        try {
+            org.osmdroid.mapsforge.MapsForgeTileSource.createInstance(this)
+            Log.i("Mapsforge", "MapsForgeTileSource initialized")
+        } catch (t: Throwable) {
+            Log.e("Mapsforge", "MapsForgeTileSource.createInstance failed", t)
+        }
+
         // Offline cache: store map tiles on disk so they survive app restarts
         // and can be reused without network (after an explicit download).
         val cache = File(getExternalFilesDir(null), "osmdroid")

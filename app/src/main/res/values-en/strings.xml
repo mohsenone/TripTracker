@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PeaksTracker</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">Map</string>
     <string name="search">Search</string>
     <string name="tracking">Tracking</string>
@@ -38,7 +38,7 @@
     <string name="walking_speed">Default walking speed</string>
     <string name="kmh">km/h</string>
     <string name="about">About</string>
-    <string name="about_body">PeaksTracker %1$s — outdoor hiking map, tracking, SOS and field tools.</string>
+    <string name="about_body">tripTracker %1$s — outdoor hiking map, tracking, SOS and field tools.</string>
     <string name="version_code">Build %1$d</string>
     <string name="offline_maps">Offline maps</string>
     <string name="offline_maps_sub">Download country packs for offline use</string>
@@ -51,7 +51,7 @@
     <string name="restart_tour">Replay app tour</string>
 
     <!-- Onboarding -->
-    <string name="tour_welcome_title">Welcome to PeaksTracker</string>
+    <string name="tour_welcome_title">Welcome to tripTracker</string>
     <string name="tour_welcome_body">Your outdoor companion for maps, peaks, tracking and safety tools — online or offline.</string>
     <string name="tour_map_title">Explore the map</string>
     <string name="tour_map_body">Pan and zoom, search places, switch basemap styles (including Map.ir), and download offline packs.</string>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">قله‌یاب</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">نقشه</string>
     <string name="search_no_results">نتیجه‌ای یافت نشد</string>
     <string name="search">جستجو</string>
@@ -35,11 +35,10 @@
     <string name="theme_light">روشن</string>
     <string name="theme_dark">تاریک</string>
     <string name="map_widgets">ابزارک‌های نقشه</string>
-    <string name="widget_my_location">دکمه موقعیت من</string>
-    <string name="widget_compass">نمایش قطب‌نما</string>
+    <string name="widget_my_location">موقعیت من (از قطب‌نما)</string>
+    <string name="widget_compass">قطب‌نما (ضربه = موقعیت من)</string>
     <string name="widget_altitude">نمایش ارتفاع</string>
     <string name="widget_speed">نمایش سرعت</string>
-    <string name="widgets_hint">همه ابزارک‌ها پیش‌فرض خاموش‌اند. فقط آنچه لازم دارید روشن کنید — منو را نمی‌پوشانند.</string>
     <string name="widget_position">محل ابزارک روی نقشه</string>
     <string name="corner_top_start">بالا چپ</string>
     <string name="corner_top_end">بالا راست</string>
@@ -50,7 +49,7 @@
     <string name="walking_speed">سرعت پیش‌فرض پیاده‌روی</string>
     <string name="kmh">کم/س</string>
     <string name="about">درباره</string>
-    <string name="about_body">PeaksTracker %1$s — نقشه کوهنوردی، ترکینگ، SOS و ابزارهای فضای باز.</string>
+    <string name="about_body">tripTracker %1$s — نقشه کوهنوردی، ترکینگ، SOS و ابزارهای فضای باز.</string>
     <string name="version_code">نسخه کد: %1$d</string>
     <string name="offline_maps">دانلود آفلاین</string>
     <string name="offline_maps_sub">دانلود نقشه کشورها برای استفاده بدون اینترنت</string>
@@ -252,7 +251,7 @@
     <string name="t_4c822d5cd003">قله نامشخص</string>
     <string name="t_4e582b1c4841">ناهنجاری میدان مغناطیسی</string>
     <string name="t_4e99dc7632e7">بدون اینترنت · هر دو گوشی روی یک وای‌فای یا هات‌اسپات</string>
-    <string name="t_4ed2dcf96bed">معمولاً خاموش بگذارید. نقشه کامل ایران در کش تایل‌ها ذخیره می‌شود و با خاموش بودن این گزینه آفلاین کار می‌کند.</string>
+    <string name="t_4ed2dcf96bed">با روشن بودن، پک دانلودشده (OpenAndroMaps) روی نقشه اعمال می‌شود. خاموش = استایل‌های آنلاین (توپوگرافی، خیابان، ماهواره…).</string>
     <string name="t_4f006284ced8">سرعت، مسافت سفر · km/h · mph · knots</string>
     <string name="t_4f946c014df2">انگشت را روی دوربین عقب + فلش بگذارید</string>
     <string name="t_4fec517158da">دقیقه</string>
@@ -310,7 +309,7 @@
     <string name="t_714ba5c6a6a2">دانلود متوقف شد — تایل‌های ذخیره‌شده نگه داشته می‌شوند</string>
     <string name="t_72771d7ea113">شب قطبی — خورشید طلوع نمی‌کند</string>
     <string name="t_72873d2daf4a">فاز ۳ · شبکه محلی (بدون اینترنت)</string>
-    <string name="t_738eb128c9a2">2. روی هر دو گوشی PeaksTracker → واکی‌تاکی یا اشتراک فایل را باز کنید.\n</string>
+    <string name="t_738eb128c9a2">2. روی هر دو گوشی tripTracker → واکی‌تاکی یا اشتراک فایل را باز کنید.\n</string>
     <string name="t_73c9092d8aa8">ماشین‌حساب pace</string>
     <string name="t_73d85b67f196">رفتن به موقعیت من</string>
     <string name="t_7469303604e4">صداسنج تقریبی محیط</string>
@@ -347,7 +346,7 @@
     <string name="t_88968e1fce0a">حداقل ۲ حرف وارد کنید…</string>
     <string name="t_8a3f75e0212e">پیام اضطراری</string>
     <string name="t_8a5f916a9e61">چشمک‌زن سریع</string>
-    <string name="t_8ae5c90f8ba4">فقط فایل MBTiles (پیشرفته)</string>
+    <string name="t_8ae5c90f8ba4">استفاده از نقشه آفلاین نصب‌شده</string>
     <string name="t_8b6cafd420ec">قدم · مسافت · کالری تقریبی</string>
     <string name="t_8bb902a25bc2">تبلیغات در دسترس نیست</string>
     <string name="t_8bf95f3e210d">سطح</string>
@@ -442,7 +441,7 @@
     <string name="t_b86a2e1cf91b">در حال بارگذاری مسیرها…</string>
     <string name="t_b8c6f515d3e9">© Map.ir — نقشهٔ مپ</string>
     <string name="t_ba3d2e924a1f">افزودن فایل برای اشتراک</string>
-    <string name="t_bbbe8b6f7597">در حال جست‌وجو… اپ PeaksTracker را روی گوشی دیگر باز کنید.</string>
+    <string name="t_bbbe8b6f7597">در حال جست‌وجو… اپ tripTracker را روی گوشی دیگر باز کنید.</string>
     <string name="t_bc63fe3c0892">کمتر = سریع‌تر · بیشتر = آهسته‌تر</string>
     <string name="t_be2f46d75a82">ارتفاع شروع</string>
     <string name="t_be6248314c5a">فرض: طول گام ~0.75 m · ~0.04 kcal/قدم — تقریبی برای پیاده‌روی.</string>
@@ -667,5 +666,22 @@
     <string name="community_sort_recent">جدید</string>
     <string name="community_photos">عکس‌ها</string>
     <string name="community_add_photo">افزودن عکس</string>
+
+
+    <string name="cat_discover">کاوش و جستجو</string>
+    <string name="cat_tracking">ترکینگ</string>
+    <string name="cat_basemap">نقشه و آفلاین</string>
+    <string name="nav_3d_on">ناوبری سه‌بعدی: روشن</string>
+    <string name="nav_3d_off">ناوبری سه‌بعدی: خاموش</string>
+    <string name="search_places_label">جستجوی قله، دریاچه، مکان…</string>
+    <string name="search_places_hint">دماوند، آبشار، دریاچه…</string>
+    <string name="search_category">نوع مکان</string>
+    <string name="place_all">همه</string>
+    <string name="place_peak">قله‌ها</string>
+    <string name="place_waterfall">آبشارها</string>
+    <string name="place_lake">دریاچه‌ها</string>
+    <string name="place_recreation">تفریحی</string>
+    <string name="place_historic">تاریخی</string>
+    <string name="widgets_hint">قطب‌نما پیش‌فرض روشن است — با ضربه روی آن به موقعیت خود می‌روید. ارتفاع/سرعت اختیاری‌اند.</string>
 
 </resources>

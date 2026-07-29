@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PeaksTracker</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">मानचित्र</string>
     <string name="search">खोज</string>
     <string name="tools">उपकरण</string>
@@ -20,7 +20,7 @@
     <string name="skip">छोड़ें</string>
     <string name="get_started">शुरू करें</string>
     <string name="done">पूर्ण</string>
-    <string name="tour_welcome_title">PeaksTracker में आपका स्वागत है</string>
+    <string name="tour_welcome_title">tripTracker में आपका स्वागत है</string>
     <string name="tour_welcome_body">मानचित्र, ट्रैक और सुरक्षा — ऑनलाइन या ऑफ़लाइन।</string>
     <string name="tour_map_title">मानचित्र देखें</string>
     <string name="tour_map_body">ज़ूम, खोज, शैली और ऑफ़लाइन पैक।</string>

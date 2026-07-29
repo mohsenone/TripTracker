@@ -7,6 +7,7 @@ import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.data.location.TrackingLocationService
 import com.peaks.tracker.data.model.GeoPoint2
 import com.peaks.tracker.data.model.Peak
+import com.peaks.tracker.data.model.PlaceCategory
 import com.peaks.tracker.data.model.SearchResult
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.model.Trail
@@ -96,6 +97,8 @@ data class MapUiState(
     val isSearching: Boolean = false,
     val searchError: String? = null,
     val minElevationFilter: Int? = null,
+    /** Live-search / map POI category filter (peak, waterfall, lake, …). */
+    val placeCategory: PlaceCategory = PlaceCategory.ALL,
     val tappedPoint: GeoPoint2? = null,
     val tappedElevation: Double? = null,
     val isLoadingTappedElev: Boolean = false,
@@ -524,38 +527,61 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadPeaksNearby() {
         val state = _uiState.value
+        val category = state.placeCategory
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingPeaks = true, peaksError = null) }
             if (!networkMonitor.isOnline) {
                 _uiState.update {
                     it.copy(
                         isLoadingPeaks = false,
-                        peaksError = "No nearby peaks found"
+                        peaksError = "No nearby places found"
                     )
                 }
                 return@launch
             }
-            val peaks = peakRepository.getPeaksNearby(state.userLat, state.userLon)
+            val places = peakRepository.getPlacesNearby(
+                state.userLat,
+                state.userLon,
+                category = category
+            ).take(MAX_MAP_PEAKS)
             _uiState.update {
                 it.copy(
-                    peaks = peaks,
+                    peaks = places,
                     isLoadingPeaks = false,
-                    peaksError = if (peaks.isEmpty()) "No nearby peaks found" else null
+                    peaksError = if (places.isEmpty()) "No nearby places found" else null
                 )
             }
-            enrichPeakElevations(peaks)
+            // Elev for a few only — full batch was causing map jank
+            enrichPeakElevations(places.take(8))
+            // Trails only when a place is selected (not on every nearby refresh)
         }
-        // Refresh community layer with the same “nearby” intent
+        // Community layer is independent and already rate-limited
         loadCommunityNearby()
     }
 
+    fun setPlaceCategory(category: PlaceCategory) {
+        val prev = _uiState.value.placeCategory
+        if (prev == category) return
+        _uiState.update { it.copy(placeCategory = category) }
+        // Refresh nearby markers + re-run active search under the new filter
+        loadPeaksNearby()
+        val q = _uiState.value.searchQuery
+        if (q.trim().length >= 2) {
+            setSearchQuery(q)
+        }
+    }
+
     private fun enrichPeakElevations(peaks: List<Peak>) {
-        val missing = peaks.filter { it.elevation == null }
+        val missing = peaks.filter { it.elevation == null }.take(8)
         if (missing.isEmpty()) return
         viewModelScope.launch {
             val points = missing.map { it.lat to it.lon }
             val elevs = peakRepository.getElevations(points)
-            val elevMap = missing.mapIndexed { idx, p -> p.id to elevs.getOrNull(idx) }.toMap()
+            val elevMap = missing.mapIndexed { idx, p -> p.id to elevs.getOrNull(idx) }
+                .filter { it.second != null }
+                .toMap()
+            if (elevMap.isEmpty()) return@launch
+            // Only update elevations in-place; overlay key ignores elev so map won't rebuild
             _uiState.update { state ->
                 state.copy(
                     peaks = state.peaks.map { p ->
@@ -575,13 +601,14 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 selectedPeak = peak,
                 trails = emptyList(),
                 selectedTrail = null,
+                isLoadingTrails = false,
                 driveRoute = emptyList(),
                 driveDistance = null,
                 distanceToSelected = dist,
                 bearingToSelected = bearing
             )
         }
-        loadTrails(peak)
+        // Overpass پاکوب layer removed — only OSRM route + community trails remain
         loadRouteToPeak(peak)
         if (peak.elevation == null) {
             viewModelScope.launch {
@@ -621,15 +648,31 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Enter live navigation toward a peak: fetch walking route (or straight-line fallback),
-     * store it as [MapUiState.appliedTrack], and show the purple path on the map.
+     * Enter live navigation toward a peak.
+     * Instant straight-line path first (no lag), then upgrade to walking route in background.
      */
     fun startLiveNavToPeak(peak: Peak) {
         val s = _uiState.value
-        val startLat = if (s.gpsHasFix) s.userLat else s.lastKnownLat
-        val startLon = if (s.gpsHasFix) s.userLon else s.lastKnownLon
+        val g = _gpsHud.value
+        val startLat = if (g.gpsHasFix) g.userLat else if (s.gpsHasFix) s.userLat else s.lastKnownLat
+        val startLon = if (g.gpsHasFix) g.userLon else if (s.gpsHasFix) s.userLon else s.lastKnownLon
         val dist = GeoUtils.haversineMeters(startLat, startLon, peak.lat, peak.lon)
         val bearing = GeoUtils.bearingDegrees(startLat, startLon, peak.lat, peak.lon)
+
+        // Immediate straight-line so UI never freezes waiting on OSRM
+        val instantTrack = Track(
+            name = peak.name ?: "Destination",
+            peakName = peak.name,
+            waypoints = listOf(
+                Waypoint(lat = startLat, lon = startLon, elevation = g.userAltitude ?: 0.0),
+                Waypoint(
+                    lat = peak.lat,
+                    lon = peak.lon,
+                    elevation = peak.elevation ?: 0.0
+                )
+            )
+        )
+        val instantMetrics = computeNavMetrics(startLat, startLon, instantTrack)
         _uiState.update {
             it.copy(
                 targetPeak = peak,
@@ -637,57 +680,73 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 selectedTrail = null,
                 distanceToTarget = dist,
                 bearingToTarget = bearing,
-                isLoadingRoute = true
+                appliedTrack = instantTrack,
+                isNavigating = true,
+                isLoadingRoute = true,
+                route = emptyList(),
+                routeDistance = dist,
+                distanceToNavEnd = instantMetrics.remainingM,
+                bearingToNavEnd = instantMetrics.bearingToEnd,
+                navProgressIndex = instantMetrics.nearestIndex
             )
         }
-        viewModelScope.launch {
-            val routePts = if (startLat != 0.0 || startLon != 0.0) {
-                peakRepository.getWalkingRouteWithOfflineCache(
-                    startLat, startLon, peak.lat, peak.lon
-                )
-            } else null
+        _gpsHud.update {
+            it.copy(
+                distanceToNavEnd = instantMetrics.remainingM,
+                bearingToNavEnd = instantMetrics.bearingToEnd,
+                navProgressIndex = instantMetrics.nearestIndex
+            )
+        }
 
-            val waypoints = if (routePts != null && routePts.size >= 2) {
-                routePts.map {
-                    com.peaks.tracker.data.model.Waypoint(
-                        lat = it.lat,
-                        lon = it.lon
+        // Background: upgrade to real walking route when network answers
+        routeJob?.cancel()
+        routeJob = viewModelScope.launch {
+            val routePts = try {
+                if (startLat != 0.0 || startLon != 0.0) {
+                    peakRepository.getWalkingRouteWithOfflineCache(
+                        startLat, startLon, peak.lat, peak.lon
+                    )
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+
+            if (routePts != null && routePts.size >= 2) {
+                val waypoints = routePts.map { Waypoint(lat = it.lat, lon = it.lon) }
+                val track = Track(
+                    name = peak.name ?: "Destination",
+                    peakName = peak.name,
+                    waypoints = waypoints
+                )
+                val metrics = computeNavMetrics(startLat, startLon, track)
+                // Only apply if still navigating to same peak
+                if (_uiState.value.isNavigating &&
+                    _uiState.value.targetPeak?.id == peak.id
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            route = routePts,
+                            routeDistance = computeRouteDistance(routePts),
+                            appliedTrack = track,
+                            isLoadingRoute = false,
+                            distanceToNavEnd = metrics.remainingM,
+                            bearingToNavEnd = metrics.bearingToEnd,
+                            navProgressIndex = metrics.nearestIndex
+                        )
+                    }
+                    _gpsHud.update {
+                        it.copy(
+                            distanceToNavEnd = metrics.remainingM,
+                            bearingToNavEnd = metrics.bearingToEnd,
+                            navProgressIndex = metrics.nearestIndex
+                        )
+                    }
+                    peakRepository.saveRouteForOffline(
+                        "foot", startLat, startLon, peak.lat, peak.lon, routePts
                     )
                 }
             } else {
-                // Straight-line fallback so path is always visible in live nav
-                listOf(
-                    com.peaks.tracker.data.model.Waypoint(lat = startLat, lon = startLon),
-                    com.peaks.tracker.data.model.Waypoint(
-                        lat = peak.lat,
-                        lon = peak.lon,
-                        elevation = peak.elevation ?: 0.0
-                    )
-                )
-            }
-            val track = Track(
-                name = peak.name ?: "Destination",
-                peakName = peak.name,
-                waypoints = waypoints
-            )
-            val metrics = computeNavMetrics(s.userLat, s.userLon, track)
-            _uiState.update {
-                it.copy(
-                    targetPeak = peak,
-                    route = routePts ?: emptyList(),
-                    routeDistance = routePts?.let { pts -> computeRouteDistance(pts) } ?: dist,
-                    appliedTrack = track,
-                    isNavigating = true,
-                    isLoadingRoute = false,
-                    distanceToNavEnd = metrics.remainingM,
-                    bearingToNavEnd = metrics.bearingToEnd,
-                    navProgressIndex = metrics.nearestIndex
-                )
-            }
-            routePts?.let {
-                peakRepository.saveRouteForOffline(
-                    "foot", startLat, startLon, peak.lat, peak.lon, it
-                )
+                _uiState.update { it.copy(isLoadingRoute = false) }
             }
         }
     }
@@ -733,14 +792,6 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             }
             // Save for offline use
             route?.let { peakRepository.saveRouteForOffline("foot", startLat, startLon, peak.lat, peak.lon, it) }
-        }
-    }
-
-    fun loadTrails(peak: Peak) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingTrails = true) }
-            val trails = peakRepository.getTrails(peak.lat, peak.lon, 6000.0)
-            _uiState.update { it.copy(trails = trails, isLoadingTrails = false) }
         }
     }
 
@@ -798,7 +849,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Live search with debounce (350 ms). Updates results as the user types.
+     * Live search with debounce. Does NOT rebuild map markers on each keystroke
+     * (that was the main search-panel jank). Markers update only on explicit search / click.
      */
     fun setSearchQuery(q: String) {
         _uiState.update { it.copy(searchQuery = q, searchError = null) }
@@ -811,11 +863,19 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         searchJob = viewModelScope.launch {
+            // Debounce longer so we don't spam Nominatim while typing
+            delay(550)
+            // Skip if query changed again during debounce (job would be cancelled anyway)
+            if (_uiState.value.searchQuery.trim() != trimmed) return@launch
             _uiState.update { it.copy(isSearching = true) }
-            delay(350)
             val state = _uiState.value
-            val results = peakRepository.liveSearch(trimmed, state.userLat, state.userLon)
-            val filtered = applyElevationFilter(results, state.minElevationFilter)
+            val results = peakRepository.liveSearch(
+                trimmed,
+                state.userLat,
+                state.userLon,
+                category = state.placeCategory
+            )
+            val filtered = applyElevationFilter(results, state.minElevationFilter).take(20)
             val err = when {
                 filtered.isNotEmpty() -> null
                 !networkMonitor.isOnline ->
@@ -830,6 +890,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     searchError = err
                 )
             }
+            // Intentionally do NOT push results into map peaks here — keeps pan/zoom smooth
         }
     }
 
@@ -874,7 +935,12 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         if (q.isBlank()) return
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(isSearching = true, searchError = null) }
-            val results = peakRepository.liveSearch(q, state.userLat, state.userLon)
+            val results = peakRepository.liveSearch(
+                q,
+                state.userLat,
+                state.userLon,
+                category = state.placeCategory
+            )
             val filtered = applyElevationFilter(results, state.minElevationFilter)
             prefs.addSearchHistory(q)
             val err = when {
@@ -884,15 +950,27 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 else ->
                     getApplication<Application>().getString(com.peaks.tracker.R.string.search_no_results)
             }
+            // Explicit Search: show hits on map (capped)
+            val mapPeaks = if (filtered.isNotEmpty()) {
+                filtered.map { it.peak }.take(MAX_MAP_PEAKS)
+            } else {
+                _uiState.value.peaks
+            }
             _uiState.update {
                 it.copy(
-                    searchResults = filtered,
+                    searchResults = filtered.take(20),
                     isSearching = false,
                     searchHistory = prefs.getSearchHistory(),
-                    searchError = err
+                    searchError = err,
+                    peaks = mapPeaks
                 )
             }
         }
+    }
+
+    companion object {
+        /** Hard cap for map overlay performance. */
+        private const val MAX_MAP_PEAKS = 36
     }
 
     fun onMapTap(lat: Double, lon: Double) {

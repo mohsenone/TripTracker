@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PeaksTracker</string>
+    <string name="app_name">tripTracker</string>
     <string name="map">地图</string>
     <string name="search">搜索</string>
     <string name="tools">工具</string>
@@ -20,7 +20,7 @@
     <string name="skip">跳过</string>
     <string name="get_started">开始使用</string>
     <string name="done">完成</string>
-    <string name="tour_welcome_title">欢迎使用 PeaksTracker</string>
+    <string name="tour_welcome_title">欢迎使用 tripTracker</string>
     <string name="tour_welcome_body">户外地图、轨迹与安全工具，支持离线。</string>
     <string name="tour_map_title">探索地图</string>
     <string name="tour_map_body">缩放、搜索、底图样式与离线下载。</string>
