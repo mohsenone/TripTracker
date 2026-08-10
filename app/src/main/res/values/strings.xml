@@ -686,8 +686,7 @@
     <string name="cat_discover">Discover</string>
     <string name="cat_tracking">Tracking</string>
     <string name="cat_basemap">Maps &amp; offline</string>
-    <string name="nav_3d_on">3D navigation: ON</string>
-    <string name="nav_3d_off">3D navigation: OFF</string>
+    <string name="nav_3d_view">3D view</string>
     <string name="search_places_label">Search peaks, lakes, places…</string>
     <string name="search_places_hint">Damavand, waterfall, lake…</string>
     <string name="search_category">Place type</string>

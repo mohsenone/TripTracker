@@ -83,6 +83,7 @@ fun MapScreen(
     onNavigateToCommunity: () -> Unit = {},
     onNavigateToTools: (com.peaks.tracker.ui.tools.ToolPage) -> Unit,
     onNavigateToOfflineMaps: () -> Unit = { onNavigateToTools(com.peaks.tracker.ui.tools.ToolPage.OFFLINE_MAPS) },
+    onNavigateToTerrain3D: (Double, Double) -> Unit = { _, _ -> },
     themeMode: ThemeMode,
     onCycleTheme: () -> Unit,
     widgetMyLocation: Boolean = false,
@@ -108,6 +109,11 @@ fun MapScreen(
     val mapViewRef = remember { mutableStateOf<MapView?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // Center of the visible map (falls back to Tehran if map not ready yet).
+    fun openTerrain3D() {
+        val center = mapViewRef.value?.mapCenter
+        onNavigateToTerrain3D(center?.latitude ?: 35.6892, center?.longitude ?: 51.3890)
+    }
     val offlineManager = remember {
         com.peaks.tracker.PeaksApplication.from(context).container.offlineMapManager
     }
@@ -392,18 +398,9 @@ fun MapScreen(
                                 ) { closeDrawerThen(onNavigateToOfflineMaps) },
                                 MapMenuAction(
                                     Icons.Filled.Explore, Color(0xFF6A1B9A),
-                                    if (terrain3d) {
-                                        AppStrings.get(R.string.nav_3d_on)
-                                    } else {
-                                        AppStrings.get(R.string.nav_3d_off)
-                                    }
+                                    AppStrings.get(R.string.nav_3d_view)
                                 ) {
-                                    closeDrawerThen {
-                                        val next = !terrain3d
-                                        terrain3d = next
-                                        prefs.terrain3dEnabled = next
-                                        mapViewRef.value?.let { MapStyleHelper.applyTerrain3d(it, next) }
-                                    }
+                                    closeDrawerThen { openTerrain3D() }
                                 }
                             )
                         ),
@@ -651,19 +648,32 @@ fun MapScreen(
             )
 
             // Hamburger always on top (zIndex) so widgets never steal the menu.
-            FilledIconButton(
-                onClick = { scope.launch { drawerState.open() } },
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
                     .padding(12.dp)
                     .zIndex(20f),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.Menu, contentDescription = "Menu")
+                FilledIconButton(
+                    onClick = { scope.launch { drawerState.open() } },
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Icon(Icons.Filled.Menu, contentDescription = "Menu")
+                }
+                FilledIconButton(
+                    onClick = { openTerrain3D() },
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Icon(Icons.Filled.Explore, contentDescription = "3D")
+                }
             }
 
             // Compass (tap = my location) + optional altitude/speed. Location button removed.

@@ -5,12 +5,13 @@ import json
 import math
 import re
 import shutil
+import urllib.request
 from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -54,6 +55,44 @@ app.add_middleware(
 
 # Static uploads (gpx/photos) — gpx also served via authenticated endpoint when needed
 app.mount("/files", StaticFiles(directory=str(config.UPLOAD_DIR)), name="files")
+
+DEM_CACHE_DIR = config.DATA_DIR / "dem"
+DEM_UPSTREAM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+
+
+@app.get("/dem/{z}/{x}/{y}.png")
+def dem_tile(z: int, x: int, y: int) -> Response:
+    """Terrarium-encoded DEM tiles for the app's 3D terrain engine.
+
+    The upstream (Mapzen/Tilezen S3) is unreachable from Iran, but this API
+    host is not — so we proxy + cache as a mini-CDN. Tiles are cached forever
+    on disk (worldwide DEM is static).
+    """
+    if not (1 <= z <= 15):
+        raise HTTPException(status_code=404)
+    n = 1 << z
+    if not (0 <= x < n and 0 <= y < n):
+        raise HTTPException(status_code=404)
+    cache = DEM_CACHE_DIR / f"{z}/{x}/{y}.png"
+    if not cache.exists():
+        req = urllib.request.Request(
+            DEM_UPSTREAM.format(z=z, x=x, y=y),
+            headers={"User-Agent": "PeaksTracker-DemProxy/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = resp.read()
+        except Exception as exc:  # upstream down/blocked
+            raise HTTPException(status_code=502, detail="dem upstream unavailable") from exc
+        if not data or len(data) < 100:
+            raise HTTPException(status_code=502)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(data)
+    return Response(
+        content=cache.read_bytes(),
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.on_event("startup")

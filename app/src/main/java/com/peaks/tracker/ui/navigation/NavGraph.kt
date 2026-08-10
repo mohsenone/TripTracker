@@ -14,6 +14,7 @@ import com.google.gson.Gson
 import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.util.AppLanguage
 import com.peaks.tracker.ui.map.MapScreen
+import com.peaks.tracker.ui.map.Terrain3DScreen
 import com.peaks.tracker.ui.peaks.PeakInfoScreen
 import com.peaks.tracker.ui.theme.ColorPalette
 import com.peaks.tracker.ui.theme.ThemeMode
@@ -31,8 +32,14 @@ object Routes {
     const val TOOLS = "tools"
     const val TOOLS_PAGE = "tools/{toolPage}"
     const val TOOLS_OFFLINE = "tools_offline"
+    const val TERRAIN_3D = "terrain_3d/{lat}/{lon}"
 
     const val KEY_APPLY_TRACK_ID = "apply_track_id"
+
+    /** Locale-safe double formatting for route args (never "%f" — comma decimal). */
+    fun d(v: Double): String = String.format(java.util.Locale.US, "%.5f", v)
+
+    fun terrain3d(lat: Double, lon: Double): String = "terrain_3d/${d(lat)}/${d(lon)}"
 
     fun peakInfo(peak: Peak): String {
         val json = Gson().toJson(peak)
@@ -104,6 +111,11 @@ fun PeaksNavHost(
                 },
                 onNavigateToTools = { page -> goTools(page) },
                 onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) },
+                onNavigateToTerrain3D = { lat, lon ->
+                    navController.navigate(Routes.terrain3d(lat, lon)) {
+                        launchSingleTop = true
+                    }
+                },
                 themeMode = themeMode,
                 onCycleTheme = onCycleTheme,
                 widgetMyLocation = widgetMyLocation,
@@ -142,6 +154,22 @@ fun PeaksNavHost(
                         ?.set(Routes.KEY_APPLY_TRACK_ID, track.id)
                     navController.popBackStack()
                 }
+            )
+        }
+
+        composable(
+            route = Routes.TERRAIN_3D,
+            arguments = listOf(
+                navArgument("lat") { type = NavType.FloatType },
+                navArgument("lon") { type = NavType.FloatType }
+            )
+        ) { backStackEntry ->
+            val lat = backStackEntry.arguments?.getFloat("lat")?.toDouble() ?: 35.6892
+            val lon = backStackEntry.arguments?.getFloat("lon")?.toDouble() ?: 51.3890
+            Terrain3DScreen(
+                lat = lat,
+                lon = lon,
+                onBack = { navController.popBackStack() }
             )
         }
 

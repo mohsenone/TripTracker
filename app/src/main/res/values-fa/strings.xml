@@ -671,8 +671,7 @@
     <string name="cat_discover">کاوش و جستجو</string>
     <string name="cat_tracking">ترکینگ</string>
     <string name="cat_basemap">نقشه و آفلاین</string>
-    <string name="nav_3d_on">ناوبری سه‌بعدی: روشن</string>
-    <string name="nav_3d_off">ناوبری سه‌بعدی: خاموش</string>
+    <string name="nav_3d_view">نمای سه‌بعدی</string>
     <string name="search_places_label">جستجوی قله، دریاچه، مکان…</string>
     <string name="search_places_hint">دماوند، آبشار، دریاچه…</string>
     <string name="search_category">نوع مکان</string>

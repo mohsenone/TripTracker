@@ -147,6 +147,9 @@ dependencies {
     // OpenAndroMaps .map offline vector rendering (Mapsforge)
     implementation("org.osmdroid:osmdroid-mapsforge:6.1.18")
 
+    // MapLibre GL Native — real 3D terrain engine (terrain DEM + tilt/pitch)
+    implementation("org.maplibre.gl:android-sdk:11.13.5")
+
     // Retrofit for APIs (Overpass + Open-Elevation + Nominatim + OSRM)
     implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
