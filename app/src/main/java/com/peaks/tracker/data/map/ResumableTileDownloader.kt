@@ -411,12 +411,26 @@ class ResumableTileDownloader(
         fun estimateTileCount(box: BoundingBox, zoomMin: Int, zoomMax: Int): Int =
             enumerateTiles(box, zoomMin, zoomMax).values.sumOf { it.size }
 
-        private fun lonToTileX(lon: Double, z: Int): Int {
+        /** Lightweight tile count for size estimates — no allocation, opposite of [enumerateTiles]. */
+        fun countTiles(box: BoundingBox, zoomMin: Int, zoomMax: Int): Long {
+            var total = 0L
+            for (z in zoomMin..zoomMax) {
+                val n = 1 shl z
+                val xa = lonToTileX(box.lonWest, z).coerceIn(0, n - 1)
+                val xb = lonToTileX(box.lonEast, z).coerceIn(0, n - 1)
+                val ya = latToTileY(box.latNorth, z).coerceIn(0, n - 1)
+                val yb = latToTileY(box.latSouth, z).coerceIn(0, n - 1)
+                total += (kotlin.math.abs(xb - xa) + 1L) * (kotlin.math.abs(yb - ya) + 1L)
+            }
+            return total
+        }
+
+        internal fun lonToTileX(lon: Double, z: Int): Int {
             val n = 1 shl z
             return (((lon + 180.0) / 360.0) * n).toInt()
         }
 
-        private fun latToTileY(lat: Double, z: Int): Int {
+        internal fun latToTileY(lat: Double, z: Int): Int {
             val n = 1 shl z
             val latRad = Math.toRadians(lat.coerceIn(-85.0511, 85.0511))
             val y = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n

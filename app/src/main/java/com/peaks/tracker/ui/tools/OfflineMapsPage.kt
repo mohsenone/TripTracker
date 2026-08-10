@@ -23,6 +23,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -46,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -80,7 +82,11 @@ import com.peaks.tracker.data.map.DownloadedRegion
 import com.peaks.tracker.data.map.OfflineMapManager
 import com.peaks.tracker.data.map.ManagedMapEntry
 import com.peaks.tracker.data.map.ManagedKind
+import com.peaks.tracker.data.map.RegionPreset
+import com.peaks.tracker.data.map.RegionPresets
+import com.peaks.tracker.data.map.ResumableTileDownloader
 import com.peaks.tracker.data.map.formatBytesFa
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.BoundingBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -439,35 +445,23 @@ fun OfflineMapsPage(
             }
         )
 
-        AreaDownloadCard(
-            onDownload = {
+        TileDownloadCard(
+            disabled = isDownloadingNow,
+            onDownload = { region, style ->
+                downloadingCountryId = region.id
+                val est = ResumableTileDownloader.countTiles(region.box, region.zMin, region.zMax) *
+                    MapTileSources.avgTileBytes(style)
+                lastMessage = AppStrings.get(
+                    R.string.fmt_tile_download_started,
+                    region.nameFa,
+                    MapTileSources.displayLabelFa(style)
+                ) + " · " + AppStrings.get(R.string.fmt_tile_estimate, formatBytesFa(est))
                 try {
-                    val mv = container.mapViewRef?.get()
-                    if (mv != null) {
-                        val bbox = mv.boundingBox
-                        // osmdroid BoundingBox(north, east, south, west) — order matters!
-                        val box = BoundingBox(
-                            bbox.latNorth,
-                            bbox.lonEast,
-                            bbox.latSouth,
-                            bbox.lonWest
-                        )
-                        // Cap zoom for practical size; viewport detail is enough at 14–15
-                        val zMin = mv.zoomLevelDouble.toInt().coerceIn(8, 12).coerceAtMost(10)
-                        val zMax = (mv.zoomLevelDouble.toInt() + 2).coerceIn(12, 15)
-                        offlineManager.downloadArea(
-                            bounds = box,
-                            zoomMin = zMin,
-                            zoomMax = zMax,
-                            label = "Visible area"
-                        )
-                        lastMessage = "Downloading visible area z$zMin–$zMax…"
-                    } else {
-                        lastMessage = AppStrings.get(R.string.t_b3a0b0d6fc5c)
-                    }
+                    offlineManager.startTileDownload(region = region, style = style)
                 } catch (e: Exception) {
-                    Log.e(TAG, "downloadArea failed", e)
-                    lastMessage = AppStrings.get(R.string.fmt_region_save_error, e.message ?: "")
+                    Log.e(TAG, "startTileDownload failed", e)
+                    downloadingCountryId = null
+                    lastMessage = AppStrings.get(R.string.fmt_download_start_error, e.message ?: "")
                 }
             }
         )
@@ -1203,26 +1197,74 @@ private fun ManagedMapsCard(
 }
 
 @Composable
-private fun AreaDownloadCard(onDownload: () -> Unit) {
+private fun TileDownloadCard(
+    disabled: Boolean,
+    onDownload: (RegionPreset, OnlineTileSourceBase) -> Unit
+) {
+    var styleName by remember { mutableStateOf(MapTileSources.OPEN_TOPO_MAP.name()) }
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Terrain, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    AppStrings.get(R.string.dl_tiles_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Text(
-                AppStrings.get(R.string.t_458a06c8abe6),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                AppStrings.get(R.string.t_60a56255ee3a) +
-                    AppStrings.get(R.string.t_83cd5008c394),
-                style = MaterialTheme.typography.bodyMedium,
+                AppStrings.get(R.string.dl_tiles_hint),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Download, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(AppStrings.get(R.string.t_458a06c8abe6))
+            // Style chips (topo / satellite / streets / …)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MapTileSources.SELECTABLE_STYLES.forEach { source ->
+                    FilterChip(
+                        selected = styleName == source.name(),
+                        onClick = { styleName = source.name() },
+                        label = { Text(MapTileSources.displayLabelFa(source)) }
+                    )
+                }
+            }
+            val style = MapTileSources.byName(styleName)
+            RegionPresets.ALL.forEach { region ->
+                val est = ResumableTileDownloader.countTiles(region.box, region.zMin, region.zMax) *
+                    MapTileSources.avgTileBytes(style)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !disabled) { onDownload(region, style) },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(region.nameFa, modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    Text(
+                        AppStrings.get(R.string.fmt_tile_estimate, formatBytesFa(est)) +
+                            " · z${region.zMin}–${region.zMax}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    IconButton(
+                        onClick = { onDownload(region, style) },
+                        enabled = !disabled
+                    ) {
+                        Icon(
+                            Icons.Filled.CloudDownload,
+                            contentDescription = AppStrings.get(
+                                R.string.fmt_tile_download_started,
+                                region.nameFa,
+                                MapTileSources.displayLabelFa(style)
+                            ),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
         }
     }

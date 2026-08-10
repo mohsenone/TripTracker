@@ -1,6 +1,7 @@
 package com.peaks.tracker.data.map
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import com.peaks.tracker.data.network.NetworkMonitor
 import kotlinx.coroutines.CoroutineScope
@@ -13,7 +14,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.MapTileIndex
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -156,10 +160,223 @@ class OfflineMapManager(
     }
 
     fun startRegionDownload(bounds: BoundingBox, zoomMin: Int, zoomMax: Int, label: String) {
-        // Area download: keep simple — user asked for file-link packs primarily.
+        // Area download: kept as a stub — use startTileDownload(region, style) instead.
         stateFlow.value = DownloadState.Failed(
             "Use a country pack below for offline maps (resumable HTTP download)."
         )
+    }
+
+    // ── Style-based tile downloads (raster → MBTiles) ────────────────────────────
+
+    private data class TileTask(
+        val region: RegionPreset,
+        val styleName: String,
+        val zMin: Int,
+        val zMax: Int
+    )
+
+    private var lastTileTask: TileTask? = null
+
+    /**
+     * Download a [region] as raster tiles in [style], then export them into an
+     * MBTiles file so the existing offline-basemap toggle can render it.
+     * Tiles are crawled into the shared osmdroid cache (SqlTileWriter cache.db)
+     * and resume across restarts by skipping existing keys.
+     */
+    fun startTileDownload(region: RegionPreset, style: OnlineTileSourceBase) {
+        lastTileTask = TileTask(region, style.name(), region.zMin, region.zMax)
+        launchTileTask(lastTileTask!!)
+    }
+
+    private fun launchTileTask(task: TileTask) {
+        if (currentJob.get()?.isActive == true) {
+            stateFlow.value = DownloadState.Failed("Another download in progress", task.region.id)
+            return
+        }
+        val region = task.region
+        val style = MapTileSources.byName(task.styleName)
+        val label = "${region.nameFa} · ${MapTileSources.displayLabel(style)}"
+        activeCountryId = region.id
+        activeLabel = label
+        lastProgress = null
+        resumablePackId = null
+        stateFlow.value = DownloadState.Starting
+        OfflineMapDownloadService.start(context.applicationContext)
+
+        val job = scope.launch(Dispatchers.IO) {
+            try {
+                if (!network.isOnline) {
+                    stateFlow.value = DownloadState.Failed("No internet connection", region.id)
+                    return@launch
+                }
+                val sources = listOf(style) +
+                    MapTileSources.DOWNLOAD_CANDIDATES.filter { it.name() != style.name() }
+                val total = ResumableTileDownloader.countTiles(region.box, task.zMin, task.zMax)
+                val avgBytes = MapTileSources.avgTileBytes(style)
+
+                val result = ResumableTileDownloader().downloadArea(
+                    box = region.box,
+                    zoomMin = task.zMin,
+                    zoomMax = task.zMax,
+                    sources = sources,
+                    onProgress = { p ->
+                        val progress = DownloadState.Progress(
+                            percent = p.percent,
+                            downloadedBytes = p.bytesDownloaded,
+                            totalBytes = (total * avgBytes).coerceAtLeast(1L),
+                            remainingBytes = ((total - p.done) * avgBytes).coerceAtLeast(0L),
+                            label = "$label · z${p.currentZoom}",
+                            countryId = region.id
+                        )
+                        lastProgress = progress
+                        stateFlow.value = progress
+                    }
+                )
+
+                when (result) {
+                    is ResumableTileDownloader.Result.Success -> {
+                        val dest = tileMbtilesFileFor(task)
+                        val ok = exportCacheToMbtiles(style, region.box, task.zMin, task.zMax, dest)
+                        if (!ok) {
+                            stateFlow.value = DownloadState.Failed("Tile export failed", region.id)
+                            return@launch
+                        }
+                        try {
+                            val prefs = com.peaks.tracker.data.util.PrefsManager(context)
+                            prefs.preferOfflineMbtiles = true
+                        } catch (e: Exception) {
+                            Log.w(TAG, "auto prefer offline failed", e)
+                        }
+                        stateFlow.value = DownloadState.Done(
+                            tiles = result.downloaded,
+                            message = "Installed ${region.nameFa} · ${MapTileSources.displayLabel(style)} · ${formatBytesFa(dest.length())}",
+                            totalBytes = dest.length(),
+                            countryId = region.id
+                        )
+                        refreshRegions()
+                    }
+                    is ResumableTileDownloader.Result.Cancelled -> {
+                        stateFlow.value = DownloadState.Paused(
+                            percent = lastProgress?.percent ?: 0,
+                            downloadedBytes = lastProgress?.downloadedBytes ?: 0L,
+                            totalBytes = lastProgress?.totalBytes ?: 0L,
+                            label = label,
+                            countryId = region.id
+                        )
+                    }
+                    is ResumableTileDownloader.Result.Failed -> {
+                        stateFlow.value = DownloadState.Failed(
+                            result.reason.ifBlank { "Tile download failed" },
+                            region.id
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "tile download failed", e)
+                if (isActive) {
+                    stateFlow.value = DownloadState.Failed(e.message ?: "Tile download error", region.id)
+                }
+            } finally {
+                currentJob.set(null)
+                try {
+                    OfflineMapDownloadService.stop(context.applicationContext)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        currentJob.set(job)
+    }
+
+    /** Destination MBTiles file for a tile task: offline_packs/<region>-<StyleName>.mbtiles */
+    private fun tileMbtilesFileFor(task: TileTask): File =
+        File(countryPacksDir, "${task.region.id}-${task.styleName}.mbtiles")
+
+    /**
+     * Export tiles crawled into the osmdroid SqlTileWriter cache (cache.db) into a
+     * standard MBTiles archive readable by osmdroid's OfflineTileProvider.
+     * MBTiles rows are TMS-flipped (row = 2^z - 1 - y).
+     */
+    private fun exportCacheToMbtiles(
+        style: OnlineTileSourceBase,
+        box: BoundingBox,
+        zMin: Int,
+        zMax: Int,
+        dest: File
+    ): Boolean {
+        val cacheDir = Configuration.getInstance().osmdroidTileCache ?: return false
+        val cacheDb = File(cacheDir, "cache.db")
+        if (!cacheDb.exists()) return false
+        var src: SQLiteDatabase? = null
+        var dst: SQLiteDatabase? = null
+        return try {
+            src = SQLiteDatabase.openDatabase(cacheDb.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            dest.parentFile?.mkdirs()
+            if (dest.exists()) dest.delete()
+            dst = SQLiteDatabase.openOrCreateDatabase(dest, null)
+            dst.execSQL("CREATE TABLE IF NOT EXISTS metadata (name TEXT, value TEXT)")
+            dst.execSQL("CREATE TABLE IF NOT EXISTS tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)")
+            dst.execSQL("CREATE INDEX IF NOT EXISTS tile_index ON tiles (zoom_level, tile_column, tile_row)")
+            val format = if (style.name() == MapTileSources.ESRI_SATELLITE.name()) "jpg" else "png"
+            fun meta(name: String, value: String) {
+                dst.execSQL("INSERT OR REPLACE INTO metadata VALUES (?, ?)", arrayOf(name, value))
+            }
+            meta("name", dest.nameWithoutExtension)
+            meta("format", format)
+            meta("minzoom", zMin.toString())
+            meta("maxzoom", zMax.toString())
+            meta("bounds", "${box.lonWest},${box.latSouth},${box.lonEast},${box.latNorth}")
+
+            val sel = "SELECT key, tile FROM tiles WHERE provider = ?"
+            src.rawQuery(sel, arrayOf(style.name())).use { c ->
+                dst.beginTransaction()
+                try {
+                    val stmt = dst.compileStatement(
+                        "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?,?,?,?)"
+                    )
+                    while (c.moveToNext()) {
+                        val key = c.getLong(0)
+                        val z = MapTileIndex.getZoom(key)
+                        if (z < zMin || z > zMax) continue
+                        val x = MapTileIndex.getX(key)
+                        val y = MapTileIndex.getY(key)
+                        val n = 1 shl z
+                        if (x !in 0 until n || y !in 0 until n) continue
+                        // Keep tiles inside the requested bbox (rect overlap at zoom level)
+                        val xMin = ResumableTileDownloader.lonToTileX(box.lonWest, z).coerceIn(0, n - 1)
+                        val xMax = ResumableTileDownloader.lonToTileX(box.lonEast, z).coerceIn(0, n - 1)
+                        val yMin = ResumableTileDownloader.latToTileY(box.latNorth, z).coerceIn(0, n - 1)
+                        val yMax = ResumableTileDownloader.latToTileY(box.latSouth, z).coerceIn(0, n - 1)
+                        if (x < kotlin.math.min(xMin, xMax) || x > kotlin.math.max(xMin, xMax)) continue
+                        if (y < kotlin.math.min(yMin, yMax) || y > kotlin.math.max(yMin, yMax)) continue
+                        val blob = c.getBlob(1) ?: continue
+                        if (blob.size < 100) continue
+                        stmt.clearBindings()
+                        stmt.bindLong(1, z.toLong())
+                        stmt.bindLong(2, x.toLong())
+                        stmt.bindLong(3, ((n - 1) - y).toLong()) // TMS row flip
+                        stmt.bindBlob(4, blob)
+                        stmt.executeInsert()
+                    }
+                    stmt.close()
+                    dst.setTransactionSuccessful()
+                } finally {
+                    dst.endTransaction()
+                }
+            }
+            dest.length() >= CountryMapPack.MIN_VALID_MBTILES_BYTES
+        } catch (e: Exception) {
+            Log.e(TAG, "exportCacheToMbtiles failed", e)
+            false
+        } finally {
+            try {
+                src?.close()
+            } catch (_: Exception) {
+            }
+            try {
+                dst?.close()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun partialFileFor(pack: CountryMapPack): File =
@@ -649,6 +866,12 @@ class OfflineMapManager(
     fun resumeDownload(countryId: String) {
         CountryMapPack.ALL_PACKS.firstOrNull { it.id == countryId }?.let {
             startCountryPackDownload(it)
+            return
+        }
+        val task = lastTileTask
+        if (task != null && (countryId == task.region.id || countryId == task.region.id + "-" + task.styleName)) {
+            launchTileTask(task)
+            return
         }
     }
 

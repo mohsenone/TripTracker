@@ -699,4 +699,9 @@
     <string name="place_historic">Historic</string>
     <string name="widgets_hint">Compass is on by default — tap it to jump to your location. Altitude/speed are optional.</string>
 
+    <string name="dl_tiles_title">Download offline map (style + region)</string>
+    <string name="dl_tiles_hint">Pick a style (topo, satellite, streets…), then tap a region — tiles are saved as an offline map. Pause/resume-safe.</string>
+    <string name="fmt_tile_download_started">%1$s (%2$s) — tile download started</string>
+    <string name="fmt_tile_estimate">≈ %1$s</string>
+
 </resources>

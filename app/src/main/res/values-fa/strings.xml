@@ -684,4 +684,9 @@
     <string name="place_historic">تاریخی</string>
     <string name="widgets_hint">قطب‌نما پیش‌فرض روشن است — با ضربه روی آن به موقعیت خود می‌روید. ارتفاع/سرعت اختیاری‌اند.</string>
 
+    <string name="dl_tiles_title">دانلود نقشه آفلاین (استایل و منطقه)</string>
+    <string name="dl_tiles_hint">یک استایل (توپو، ماهواره، خیابان…) انتخاب کنید و روی منطقه بزنید — تایل‌ها به‌صورت نقشه آفلاین ذخیره می‌شوند. قابل توقف/ادامه.</string>
+    <string name="fmt_tile_download_started">%1$s (%2$s) — دانلود تایل‌ها شروع شد</string>
+    <string name="fmt_tile_estimate">≈ %1$s</string>
+
 </resources>

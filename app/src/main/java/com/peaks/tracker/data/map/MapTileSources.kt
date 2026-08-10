@@ -332,6 +332,16 @@ object MapTileSources {
             ?: DEFAULT_DISPLAY
     }
 
+    /**
+     * Rough average bytes per raster tile for a style — used for download size
+     * estimates & progress totals. Satellite is heavier than labels-only maps.
+     */
+    fun avgTileBytes(source: OnlineTileSourceBase): Long = when (source.name()) {
+        ESRI_SATELLITE.name() -> 220_000L
+        ESRI_WORLD_TOPO.name(), OPEN_TOPO_MAP.name() -> 95_000L
+        else -> 120_000L
+    }
+
     fun displayLabelFa(source: OnlineTileSourceBase): String = displayLabel(source)
 
     fun displayLabel(source: OnlineTileSourceBase): String = when (source.name()) {
