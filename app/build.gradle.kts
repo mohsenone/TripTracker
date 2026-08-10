@@ -12,6 +12,10 @@ android {
         applicationId = "com.peaks.tracker"
         minSdk = 26
         targetSdk = 34
+        // arm64 only — MapLibre's native .so dominates APK size (67MB for 4 ABIs).
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         // 2.14.1 was last published; this build is the offline-map fix release.
         versionCode = 58
         versionName = "2.15.0"
