@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.peaks.tracker.BuildConfig
+import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -45,7 +46,10 @@ import org.maplibre.android.maps.Style
 fun Terrain3DScreen(lat: Double, lon: Double, onBack: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val mapView = remember { MapView(context) }
+    val mapView = remember {
+        MapLibre.getInstance(context) // mandatory before MapView ctor (throws MapLibreConfigurationException otherwise)
+        MapView(context).also { it.onCreate(null) }
+    }
     val mapRef = remember { arrayOfNulls<MapLibreMap>(1) }
 
     DisposableEffect(lifecycle, mapView) {
