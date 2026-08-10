@@ -2,6 +2,7 @@ package com.peaks.tracker.data.util
 
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.model.Waypoint
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -20,6 +21,19 @@ object GpxExporter {
 
     private val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
+    }
+
+    /**
+     * Reader formats for importing GPX: with/without fractional seconds, and either
+     * a literal 'Z' or a numeric UTC offset. The old single pattern
+     * (yyyy-MM-dd'T'HH:mm:ss'Z') silently failed on the very common fractional
+     * seconds ("...00.123Z"), making every imported timestamp collapse to "now".
+     */
+    private val isoParseFormats: List<SimpleDateFormat> = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXX"
+    ).map { p ->
+        SimpleDateFormat(p, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
     }
 
     fun toGpx(track: Track): String {
@@ -137,11 +151,19 @@ object GpxExporter {
     }
 
     private fun parseIso8601(s: String?): Long? {
-        return try {
-            isoFormat.parse(s)?.time
-        } catch (e: Exception) {
-            null
+        if (s.isNullOrBlank()) return null
+        // Trim so pretty-printed GPX ("<time>\n  2024-…Z\n</time>") still parses.
+        val text = s.trim()
+        for (f in isoParseFormats) {
+            val pos = ParsePosition(0)
+            val t = f.parse(text, pos)
+            // Require the whole string to be consumed. SimpleDateFormat stops at the
+            // first mismatch and would otherwise return a partial date — e.g. parsing
+            // "...10:05:00+03:30" against the ".SSSXXX" pattern would silently drop
+            // the "+03:30" offset instead of failing over to the offset pattern.
+            if (t != null && pos.index == text.length) return t.time
         }
+        return null
     }
 
     /** Escape text for inclusion inside XML element bodies / attributes. */

@@ -5,6 +5,7 @@ import json
 import math
 import re
 import shutil
+import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
@@ -52,8 +53,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Static uploads (gpx/photos) — gpx also served via authenticated endpoint when needed
-app.mount("/files", StaticFiles(directory=str(config.UPLOAD_DIR)), name="files")
+# Only photos are served statically. GPX files are access-controlled (private /
+# unlisted trails must not be downloadable without auth), so uploads/gpx is served
+# exclusively through GET /trails/{id}/gpx which enforces visibility.
+app.mount("/files/photos", StaticFiles(directory=str(config.PHOTO_DIR)), name="files")
 
 
 @app.on_event("startup")
@@ -223,10 +226,14 @@ def register(body: RegisterBody):
             raise HTTPException(409, "Username already taken")
         uid = new_id()
         ts = now_ms()
-        conn.execute(
-            "INSERT INTO users (id, username, display_name, password_hash, created_at) VALUES (?,?,?,?,?)",
-            (uid, username, display, hash_password(body.password), ts),
-        )
+        try:
+            conn.execute(
+                "INSERT INTO users (id, username, display_name, password_hash, created_at) VALUES (?,?,?,?,?)",
+                (uid, username, display, hash_password(body.password), ts),
+            )
+        except sqlite3.IntegrityError:
+            # Lost the check-then-insert race against a concurrent registration.
+            raise HTTPException(409, "Username already taken") from None
         token = create_access_token(uid, username)
         return {
             "token": token,
@@ -416,6 +423,10 @@ def download_gpx(trail_id: str, user: Optional[dict] = Depends(optional_user)):
         row = conn.execute("SELECT * FROM trails WHERE id = ?", (trail_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Trail not found")
+        # Hidden (moderated / auto-hidden) trails are invisible — including to their
+        # author — so their GPX must not be downloadable either (consistent with GET /trails/{id}).
+        if row["visibility"] == "hidden":
+            raise HTTPException(404, "Trail not found")
         if row["visibility"] == "private" and (not user or user["id"] != row["author_id"]):
             raise HTTPException(404, "Trail not found")
         gpx_path = row["gpx_path"]
@@ -471,7 +482,6 @@ async def create_trail(
     trail_id = new_id()
     gpx_name = f"{trail_id}.gpx"
     gpx_full = config.GPX_DIR / gpx_name
-    gpx_full.write_bytes(raw)
 
     geom = points_to_json(parsed.points)
     ts = now_ms()
@@ -518,7 +528,12 @@ async def create_trail(
         )
         row = conn.execute("SELECT * FROM trails WHERE id = ?", (trail_id,)).fetchone()
         author_obj = _fetch_author(conn, user["id"])
-        return trail_detail(row, author_obj)
+        detail = trail_detail(row, author_obj)
+
+    # Persist the GPX file only after the trail row is committed, so a failed
+    # insert cannot leave an orphan file behind.
+    gpx_full.write_bytes(raw)
+    return detail
 
 
 @app.patch("/trails/{trail_id}")

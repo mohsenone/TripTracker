@@ -72,9 +72,12 @@ def admin_headers():
 
 @pytest.fixture(autouse=True)
 async def _reset_db():
-    """Clear all tables before each test."""
-    from app.db import get_db
+    """Ensure schema exists and clear all tables before each test."""
+    from app.db import get_db, init_db
     with get_db() as conn:
+        # The ASGI test transport does not run FastAPI startup events, so the
+        # schema must be created here or every query fails with "no such table".
+        init_db(conn)
         cursor = conn.cursor()
         # Delete from all tables in reverse order of foreign keys (if any)
         # We know the tables: users, trails, trail_likes, trail_comments, trail_photos, trail_reports
