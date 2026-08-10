@@ -33,5 +33,6 @@
         <domain includeSubdomains="true">127.0.0.1</domain>
         <!-- PeaksTracker community API (HTTP until TLS is set up on the host) -->
         <domain includeSubdomains="true">91.107.154.30</domain>
+        <domain includeSubdomains="true">91.107.166.5</domain>
     </domain-config>
 </network-security-config>
