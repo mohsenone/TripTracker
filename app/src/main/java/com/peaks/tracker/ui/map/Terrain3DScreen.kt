@@ -72,11 +72,9 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.peaks.tracker.BuildConfig
 import com.peaks.tracker.PeaksApplication
-import com.peaks.tracker.data.location.TrackingLocationService
 import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.model.PlaceCategory
 import com.peaks.tracker.data.model.Track
-import com.peaks.tracker.data.model.Waypoint
 import com.peaks.tracker.data.util.GeoUtils
 import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
@@ -92,9 +90,6 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyValue
 import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.sources.GeoJsonSource
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private val BASE_LAYER_IDS = arrayOf("base-osm", "base-topo", "base-sat", "base-dark")
 
@@ -115,11 +110,11 @@ fun Terrain3DScreen(
     onNavigateToTracks: () -> Unit = {},
     onNavigateToCommunity: () -> Unit = {},
     onNavigateToTools: () -> Unit = {},
-    onNavigateToOfflineMaps: () -> Unit = {}
+    onNavigateToOfflineMaps: () -> Unit = {},
+    mapViewModel: MapViewModel
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val scope = rememberCoroutineScope()
     val mapView = remember {
         MapLibre.getInstance(context) // mandatory before MapView ctor (throws MapLibreConfigurationException otherwise)
         MapView(context).also { it.onCreate(null) }
@@ -302,10 +297,10 @@ fun Terrain3DScreen(
                     ) {
                         permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                     } else {
-                        startRecording(context, trackRepo, scope)
+                        mapViewModel.startTracking()
                     }
                 } else {
-                    stopRecording(context, trackRepo, container, scope)
+                    mapViewModel.stopTracking()
                 }
             },
             modifier = Modifier
@@ -372,7 +367,7 @@ fun Terrain3DScreen(
                         }
                     }
                     FilledTonalButton(
-                        onClick = { stopRecording(context, trackRepo, container, scope) },
+                        onClick = { mapViewModel.stopTracking() },
                         colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
                             containerColor = Color(0xFFC62828),
                             contentColor = Color.White
@@ -461,36 +456,6 @@ private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(16.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-private fun startRecording(context: android.content.Context, repo: com.peaks.tracker.data.repository.TrackRepository, scope: kotlinx.coroutines.CoroutineScope) {
-    val defaultName = "Track ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}"
-    val track = Track(name = defaultName)
-    val withStart = currentLocation(context)?.let { loc ->
-        track.withWaypoint(Waypoint(lat = loc.first, lon = loc.second, elevation = 0.0, source = "gps"))
-    } ?: track
-    scope.launch {
-        repo.saveActiveTrack(withStart)
-    }
-    TrackingLocationService.start(context)
-}
-
-private fun stopRecording(context: android.content.Context, repo: com.peaks.tracker.data.repository.TrackRepository, container: com.peaks.tracker.di.AppContainer, scope: kotlinx.coroutines.CoroutineScope) {
-    scope.launch {
-        val active = repo.getActiveTrack() ?: return@launch
-        val fallbackName =
-            "Track ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(active.startTime))}"
-        val completed = active.copy(
-            endTime = System.currentTimeMillis(),
-            name = active.peakName?.takeIf { it.isNotBlank() }
-                ?: active.name.takeIf { it.isNotBlank() }
-                ?: fallbackName
-        )
-        repo.saveTrack(completed)
-        repo.saveActiveTrack(null)
-        container.notifyTrackingStopped()
-        TrackingLocationService.stop(context)
     }
 }
 

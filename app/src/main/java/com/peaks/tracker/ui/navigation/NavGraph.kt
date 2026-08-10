@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -14,6 +15,7 @@ import com.google.gson.Gson
 import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.util.AppLanguage
 import com.peaks.tracker.ui.map.MapScreen
+import com.peaks.tracker.ui.map.MapViewModel
 import com.peaks.tracker.ui.map.Terrain3DScreen
 import com.peaks.tracker.ui.peaks.PeakInfoScreen
 import com.peaks.tracker.ui.theme.ColorPalette
@@ -166,6 +168,9 @@ fun PeaksNavHost(
         ) { backStackEntry ->
             val lat = backStackEntry.arguments?.getFloat("lat")?.toDouble() ?: 35.6892
             val lon = backStackEntry.arguments?.getFloat("lon")?.toDouble() ?: 51.3890
+            // Same MapViewModel instance as the 2D map: recording has ONE writer
+            // (single-writer rule — the FGS only keeps the location stream alive).
+            val mapViewModel: MapViewModel = viewModel(navController.getBackStackEntry(Routes.MAP))
             Terrain3DScreen(
                 lat = lat,
                 lon = lon,
@@ -177,7 +182,8 @@ fun PeaksNavHost(
                     navController.navigate(Routes.COMMUNITY) { launchSingleTop = true }
                 },
                 onNavigateToTools = { goTools(ToolPage.HUB) },
-                onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) }
+                onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) },
+                mapViewModel = mapViewModel
             )
         }
 

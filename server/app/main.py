@@ -61,6 +61,132 @@ app.mount("/files/photos", StaticFiles(directory=str(config.PHOTO_DIR)), name="f
 
 DEM_CACHE_DIR = config.DATA_DIR / "dem"
 DEM_UPSTREAM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+# Whitelisted raster tile providers for the app's offline-map downloads.
+# Key = the app's MapTileSources provider name; values = upstream URL templates
+# (several = subdomain mirrors, tried in order). Esri services use z/y/x order.
+TILE_PROVIDERS: dict[str, list[str]] = {
+    "OpenTopoMap": [
+        "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
+        "https://b.tile.opentopomap.org/{z}/{x}/{y}.png",
+        "https://c.tile.opentopomap.org/{z}/{x}/{y}.png",
+    ],
+    "OSMFrance": [
+        "https://a.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",
+        "https://b.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",
+        "https://c.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",
+    ],
+    "OSMStandard": [
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "https://b.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    ],
+    "WikimediaMaps": ["https://maps.wikimedia.org/osm-intl/{z}/{x}/{y}.png"],
+    "CartoVoyager": [
+        "https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+        "https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+        "https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+    ],
+    "CartoDark": [
+        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+    ],
+    "OsmHot": [
+        "https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+        "https://b.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+        "https://c.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+    ],
+    "CyclOSM": [
+        "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
+        "https://b.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
+        "https://c.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
+    ],
+    "OsmDe": ["https://tile.openstreetmap.de/{z}/{x}/{y}.png"],
+    "OepnvKarte": ["https://tileserver.memomaps.de/tilegen/{z}/{x}/{y}.png"],
+    "EsriWorldTopo": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}"
+    ],
+    "EsriSatellite": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+    ],
+    "EsriStreets": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
+    ],
+    "EsriHillshade": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}"
+    ],
+    "EsriTerrain": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}"
+    ],
+}
+
+TILE_CACHE_DIR = config.DATA_DIR / "tiles"
+TILE_UA = (
+    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.6478.71 Mobile Safari/537.36"
+)
+
+
+@app.get("/tile/{provider}/{z}/{x}/{y}")
+def tile_proxy(provider: str, z: int, x: int, y: int) -> Response:
+    """Raster tile proxy for the app's offline downloads.
+
+    Tile CDNs are slow/rate-limited from Iran, while this API host is not —
+    same trick as /dem. Upstream tiles are cached on disk forever (tiles are
+    static data). Upstream status is passed through so the app can treat
+    404 (ocean/empty) as a skip and 429/503 as rate-limit backoff.
+    """
+    templates = TILE_PROVIDERS.get(provider)
+    if not templates:
+        raise HTTPException(status_code=404, detail="unknown provider")
+    if not (1 <= z <= 20):
+        raise HTTPException(status_code=404)
+    n = 1 << z
+    if not (0 <= x < n and 0 <= y < n):
+        raise HTTPException(status_code=404)
+    cache = TILE_CACHE_DIR / provider / f"{z}/{x}/{y}"
+    if not cache.exists():
+        data: bytes | None = None
+        status = 502
+        for tpl in templates:
+            url = tpl.format(z=z, x=x, y=y)
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": TILE_UA,
+                    "Referer": "https://www.opentopomap.org/",
+                    "Accept": "image/webp,image/apng,image/png,image/*,*/*;q=0.8",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    status = resp.status
+                    data = resp.read()
+            except Exception:
+                data = None
+                status = 502
+            if data and len(data) >= 100:
+                break
+            if status == 404:
+                # Ocean / genuinely missing upsteam — don't retry mirrors.
+                break
+            data = None
+            status = 502
+        if not data:
+            if status == 404:
+                raise HTTPException(status_code=404)
+            raise HTTPException(status_code=status or 502)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(data)
+    return Response(
+        content=cache.read_bytes(),
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+
 
 
 @app.get("/dem/{z}/{x}/{y}.png")
