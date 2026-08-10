@@ -169,7 +169,15 @@ fun PeaksNavHost(
             Terrain3DScreen(
                 lat = lat,
                 lon = lon,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onNavigateToTracks = {
+                    navController.navigate(Routes.TRACKS) { launchSingleTop = true }
+                },
+                onNavigateToCommunity = {
+                    navController.navigate(Routes.COMMUNITY) { launchSingleTop = true }
+                },
+                onNavigateToTools = { goTools(ToolPage.HUB) },
+                onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) }
             )
         }
 
