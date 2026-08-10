@@ -13,7 +13,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.modules.SqlTileWriter
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.BoundingBox
@@ -324,12 +323,14 @@ class ResumableTileDownloader(
         }
         val requestBuilder = Request.Builder()
             .url(url)
+            // Browser-like User-Agent: mandatory for OpenTopoMap & some CDNs
             .header(
                 "User-Agent",
-                Configuration.getInstance().userAgentValue
-                    ?: "PeaksTracker (offline map; Android)"
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/126.0.6478.71 Mobile Safari/537.36"
             )
-            .header("Accept", "image/*,*/*")
+            .header("Referer", "https://www.opentopomap.org/")
+            .header("Accept", "image/webp,image/apng,image/png,image/*,*/*;q=0.8")
             .get()
         val request = requestBuilder.build()
 

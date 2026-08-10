@@ -209,8 +209,21 @@ class OfflineMapManager(
                     stateFlow.value = DownloadState.Failed("No internet connection", region.id)
                     return@launch
                 }
-                val sources = listOf(style) +
-                    MapTileSources.DOWNLOAD_CANDIDATES.filter { it.name() != style.name() }
+                val sources = buildList {
+                    add(style)
+                    // Prioritise topo/outdoor styles as first fallback, so if the
+                    // primary tile server (OpenTopoMap etc.) is blocked the user
+                    // still gets a terrain-style map instead of plain streets.
+                    val topoFall = listOfNotNull(
+                        MapTileSources.ESRI_WORLD_TOPO.takeIf { it.name() != style.name() },
+                        MapTileSources.CYCLOSM.takeIf { it.name() != style.name() },
+                    )
+                    addAll(topoFall)
+                    addAll(MapTileSources.DOWNLOAD_CANDIDATES.filter {
+                        it.name() != style.name() &&
+                            topoFall.none { fb -> fb.name() == it.name() }
+                    })
+                }
                 val total = ResumableTileDownloader.countTiles(region.box, task.zMin, task.zMax)
                 val avgBytes = MapTileSources.avgTileBytes(style)
 
