@@ -20,6 +20,8 @@ keystore/*.keystore
 
 # Server runtime files
 server/app/__pycache__/
+server/tests/__pycache__/
+server/.venv-test/
 server/data/.admin_token
 server/data/.jwt_secret
 server/data/peaks.db

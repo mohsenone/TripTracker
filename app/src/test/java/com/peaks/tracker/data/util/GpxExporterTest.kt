@@ -87,6 +87,28 @@ class GpxExporterTest {
     }
 
     @Test
+    fun fromGpx_fractionalSecondsAndOffset_preserved() {
+        val gpx = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gpx version="1.1" creator="test">
+              <trk><name>Frac</name><trkseg>
+                <trkpt lat="35.0" lon="51.0"><time>2024-01-01T10:00:00.250Z</time></trkpt>
+                <trkpt lat="35.01" lon="51.01"><time>2024-01-01T10:05:00+03:30</time></trkpt>
+              </trkseg></trk>
+            </gpx>
+        """.trimIndent()
+        val imported = GpxExporter.fromGpx(gpx)
+        assertNotNull(imported)
+        val first = imported!!.waypoints[0].timestamp
+        val second = imported.waypoints[1].timestamp
+        // 10:00:00.250Z parses to the exact millisecond (previously failed -> "now")
+        assertEquals(1704103200250L, first)
+        // 10:05:00+03:30 is the instant 06:35:00Z — the offset must be honored and
+        // the full string consumed, not partially parsed / silently dropped
+        assertEquals(1704090900000L, second)
+    }
+
+    @Test
     fun fileName_sanitizes() {
         val track = Track(name = "a/b:c*d", startTime = 1_700_000_000_000L)
         val name = GpxExporter.fileName(track)

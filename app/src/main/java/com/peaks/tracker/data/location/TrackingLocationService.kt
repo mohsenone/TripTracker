@@ -56,28 +56,18 @@ class TrackingLocationService : Service() {
         locationJob = scope.launch {
             try {
                 val container = PeaksApplication.from(this@TrackingLocationService).container
-                val repo = container.trackRepository
                 val locService = container.locationService
                 val statusFlow = locService.statusFlow
 
                 _isTracking.set(true)
 
-                statusFlow.collect { status ->
-                    if (!status.hasFix) return@collect
-                    // Also update active track so that if UI is dead, we still track
-                    val active = repo.getActiveTrack()
-                    if (active != null) {
-                        val wp = Waypoint(
-                            lat = status.lat,
-                            lon = status.lon,
-                            elevation = status.altitude ?: 0.0,
-                            source = "gps",
-                            timestamp = status.timeMs
-                        )
-                        val updated = active.copy(waypoints = active.waypoints + wp)
-                        repo.saveActiveTrack(updated)
-                    }
-                }
+                // Stay subscribed to the shared multi-provider stream so the location
+                // stack keeps running under Doze / OEM limits even while the map UI
+                // is gone. Waypoint recording is owned by MapViewModel — the single
+                // writer for the active track. Appending here as well caused lost
+                // updates: both components did read-modify-write on the same Room row
+                // (INSERT .. REPLACE), so one writer's points were silently dropped.
+                statusFlow.collect { }
             } catch (e: Exception) {
                 Log.w(TAG, "location hold failed: ${e.message}")
             }

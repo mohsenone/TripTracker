@@ -311,9 +311,10 @@ class TestTrails:
         titles = [t["title"] for t in resp.json()["items"]]
         assert "Private" in titles
 
-        # Owner can access hidden via direct link
+        # Hidden trails are invisible to everyone (incl. the author) via direct link
+        # — they are removed from view by moderation / the report auto-hide flow.
         resp = await client.get(f"/trails/{hidden_id}", headers=headers1)
-        assert resp.status_code == 200
+        assert resp.status_code == 404
 
 
 class TestAdmin:
