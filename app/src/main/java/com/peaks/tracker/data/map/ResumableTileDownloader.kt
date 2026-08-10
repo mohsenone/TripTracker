@@ -309,6 +309,21 @@ class ResumableTileDownloader(
     }
 
     /**
+     * Tile CDNs are slow / rate-limited from Iran, so bulk downloads run
+     * through our own API host (mini-CDN with disk cache, same trick as /dem).
+     * Returns null when the base URL is empty (defensive; always set in release).
+     */
+    private fun proxiedTileUrl(source: OnlineTileSourceBase, tileIndex: Long): String? {
+        val base = com.peaks.tracker.BuildConfig.PEAKS_API_BASE_URL
+        if (base.isBlank()) return null
+        val z = MapTileIndex.getZoom(tileIndex)
+        val x = MapTileIndex.getX(tileIndex)
+        val y = MapTileIndex.getY(tileIndex)
+        val encoded = java.net.URLEncoder.encode(source.name(), "UTF-8")
+        return "${base}tile/$encoded/$z/$x/$y"
+    }
+
+    /**
      * @param fetchSource used only for URL generation
      * @param cacheSource always [MapTileSources.DEFAULT] so display + offline share one cache key
      */
@@ -319,7 +334,8 @@ class ResumableTileDownloader(
         writer: SqlTileWriter
     ): Fetch {
         val url = try {
-            fetchSource.getTileURLString(tileIndex)
+            proxiedTileUrl(fetchSource, tileIndex)
+                ?: fetchSource.getTileURLString(tileIndex)
         } catch (e: Exception) {
             return Fetch.Error("url: ${e.message}")
         }

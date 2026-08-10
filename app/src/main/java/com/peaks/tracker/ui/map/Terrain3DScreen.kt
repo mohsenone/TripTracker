@@ -426,23 +426,23 @@ fun Terrain3DScreen(
             sheetState = sheetState
         ) {
             MenuRow(Icons.Filled.Timeline, "مسیرهای من") {
-                showMenu = false
                 onNavigateToTracks()
+                showMenu = false
             }
             HorizontalDivider()
             MenuRow(Icons.Filled.Group, "انجمن") {
-                showMenu = false
                 onNavigateToCommunity()
+                showMenu = false
             }
             HorizontalDivider()
             MenuRow(Icons.Filled.Build, "ابزارها") {
-                showMenu = false
                 onNavigateToTools()
+                showMenu = false
             }
             HorizontalDivider()
             MenuRow(Icons.Filled.Download, "نقشههای آفلاین") {
-                showMenu = false
                 onNavigateToOfflineMaps()
+                showMenu = false
             }
             Spacer(Modifier.height(24.dp))
         }

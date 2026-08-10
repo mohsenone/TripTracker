@@ -106,13 +106,27 @@ fun MapScreen(
     var showSearch by remember { mutableStateOf(false) }
     // Follow / third-person: auto-on when live navigation starts
     var followUser by remember { mutableStateOf(false) }
+    var userPanned by remember { mutableStateOf(false) }
     val mapViewRef = remember { mutableStateOf<MapView?>(null) }
+    // Auto-center on the user's first GPS fix so the map doesn't sit on Tehran
+    // until the location button is pressed. One-shot; cancelled by any pan.
+    var didAutoCenter by remember { mutableStateOf(false) }
+    LaunchedEffect(gps.gpsHasFix, gps.userLat, gps.userLon) {
+        if (didAutoCenter || userPanned || !gps.gpsHasFix) return@LaunchedEffect
+        val mv = mapViewRef.value ?: return@LaunchedEffect
+        didAutoCenter = true
+        if (mv.zoomLevelDouble < 13.0) mv.controller.setZoom(14.0)
+        mv.controller.setCenter(GeoPoint(gps.userLat, gps.userLon))
+    }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    // Center of the visible map (falls back to Tehran if map not ready yet).
+    // Center of the visible map (falls back to live GPS, then Tehran if map not ready yet).
     fun openTerrain3D() {
         val center = mapViewRef.value?.mapCenter
-        onNavigateToTerrain3D(center?.latitude ?: 35.6892, center?.longitude ?: 51.3890)
+        onNavigateToTerrain3D(
+            center?.latitude ?: if (gps.gpsHasFix) gps.userLat else 35.6892,
+            center?.longitude ?: if (gps.gpsHasFix) gps.userLon else 51.3890
+        )
     }
     val offlineManager = remember {
         com.peaks.tracker.PeaksApplication.from(context).container.offlineMapManager
@@ -626,7 +640,10 @@ fun MapScreen(
                 onPeakClicked = { peak -> viewModel.selectPeak(peak) },
                 onMapTap = { lat, lon -> viewModel.onMapTap(lat, lon) },
                 onCommunityTrailClick = { id -> viewModel.selectCommunityTrail(id) },
-                onUserPan = { followUser = false },
+                onUserPan = {
+                    followUser = false
+                    userPanned = true
+                },
                 onMapViewReady = { mv ->
                     mapViewRef.value = mv
                     com.peaks.tracker.PeaksApplication.from(context).container.setMapView(mv)
