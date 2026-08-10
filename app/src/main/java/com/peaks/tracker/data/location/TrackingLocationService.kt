@@ -48,7 +48,17 @@ class TrackingLocationService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (ACTION_STOP == intent?.action) {
-            stopSelfSafely()
+            // Finalize the active track before stopping, so "Stop" in the shade truly
+            // ends recording (saves the completed track + clears the active one) even
+            // when the map ViewModel is not alive. Runs on the service scope, which is
+            // only cancelled in onDestroy (i.e. after stopSelfSafely() here completes).
+            scope.launch {
+                try {
+                    finalizeActiveTrackFromNotification()
+                } finally {
+                    stopSelfSafely()
+                }
+            }
             return START_NOT_STICKY
         }
         ensureChannel()
@@ -88,9 +98,11 @@ class TrackingLocationService : Service() {
             val locService = container.locationService
             val active = repo.getActiveTrack()
             if (active != null) {
-                // Optionally add a fresh waypoint from the latest location
-                val lastLoc = locService.getLastStatus() ?: return
-                if (lastLoc.hasFix) {
+                // Optionally add a fresh waypoint from the latest location. A missing
+                // last-known fix (or no permission) must NOT abort finalization — the
+                // track still needs to be completed and cleared.
+                val lastLoc = locService.getLastStatus()
+                if (lastLoc != null && lastLoc.hasFix) {
                     val lastWpTime = active.waypoints.lastOrNull()?.timestamp ?: 0L
                     if (lastLoc.timeMs > lastWpTime) {
                         val wp = Waypoint(
@@ -184,7 +196,8 @@ class TrackingLocationService : Service() {
     companion object {
         private const val TAG = "TrackingLocationSvc"
         private const val CHANNEL_ID = "peaks_tracking"
-        private const val NOTIF_ID = 4202
+        /** Foreground notification id — public so instrumented tests can assert it. */
+        const val NOTIF_ID = 4202
         const val ACTION_STOP = "com.peaks.tracker.tracking.STOP"
 
         fun start(context: Context) {
