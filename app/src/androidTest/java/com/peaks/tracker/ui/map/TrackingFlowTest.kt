@@ -1,116 +1,158 @@
 package com.peaks.tracker.ui.map
 
+import android.app.NotificationManager
 import android.content.Context
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.peaks.tracker.PeaksApplication
+import com.peaks.tracker.data.location.TrackingLocationService
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.model.Waypoint
 import com.peaks.tracker.data.repository.TrackRepository
-import com.peaks.tracker.data.location.TrackingLocationService
-import com.peaks.tracker.ui.theme.Theme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.TestDispatcher
-import kotlinx.coroutines.test.runBlockingTest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.hamcrest.MatcherAssert.assertThat
-import org.hamcrest.Matchers.*
+import org.hamcrest.Matchers.containsString
+import org.hamcrest.Matchers.equalTo
+import org.hamcrest.Matchers.notNullValue
+import org.hamcrest.Matchers.nullValue
 import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/**
+ * Instrumented tests for the tracking flow architecture.
+ *
+ * Current architecture: [MapViewModel] is the single writer of the active track
+ * (it creates it in startTracking() and appends waypoints). The foreground
+ * [TrackingLocationService] only keeps the shared location stream subscribed so
+ * the multi-provider stack stays alive under Doze/OEM limits, and its
+ * notification "Stop" action finalizes the active track even when the map UI is
+ * gone. These tests verify exactly that contract.
+ */
 @RunWith(AndroidJUnit4::class)
 class TrackingFlowTest {
 
-    @get:Rule
-    val composeRule = createAndroidComposeRule()
-
-    private val testDispatcher = TestDispatcher()
+    private lateinit var app: PeaksApplication
     private lateinit var trackRepository: TrackRepository
     private lateinit var context: Context
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext<Context>()
-        val app = PeaksApplication.from(context)
+        app = PeaksApplication.from(context)
         trackRepository = app.container.trackRepository
-
-        // Clear any active track before test
-        trackRepository.saveActiveTrack(null)
+        runBlocking { trackRepository.clearAllForTest() }
     }
 
     @After
     fun tearDown() {
-        trackRepository.saveActiveTrack(null)
+        runBlocking { trackRepository.clearAllForTest() }
         TrackingLocationService.stop(context)
     }
 
     @Test
-    fun trackingFlow_startStop_savesTrackWithWaypoints() = runBlockingTest {
-        // 1. Start tracking via FGS (this also sets isTracking=true in MapViewModel via DI)
+    fun foregroundService_start_keepsForegroundSubscribed_withoutWritingActiveTrack() = runBlocking {
+        // Start tracking via the FGS alone (as MapViewModel.startTracking does).
         TrackingLocationService.start(context)
-        delay(500) // let FGS bind
 
-        // 2. Simulate GPS waypoints being added (what MapViewModel.addWaypointFromGps does internally)
-        val activeTrack = trackRepository.getActiveTrack()
-        assertThat("Active track should exist after start", activeTrack, notNullValue())
-
-        val initialWaypoints = activeTrack!!.waypoints.size
-
-        // Simulate 3 GPS fixes during tracking
-        val testWaypoints = listOf(
-            Waypoint(35.7219, 51.3347, 1200.0, System.currentTimeMillis()),
-            Waypoint(35.7220, 51.3348, 1205.0, System.currentTimeMillis() + 1000),
-            Waypoint(35.7221, 51.3349, 1210.0, System.currentTimeMillis() + 2000)
-        )
-
-        for (wp in testWaypoints) {
-            val current = trackRepository.getActiveTrack()!!
-            val updated = current.copy(waypoints = current.waypoints + wp)
-            trackRepository.saveActiveTrack(updated)
+        // The service must come up as a foreground service (startForeground ran).
+        awaitCondition(WAIT_MS) {
+            activeNotifications().any { it.id == TrackingLocationService.NOTIF_ID }
         }
 
-        // 3. Verify waypoints accumulated in active track
-        val duringTracking = trackRepository.getActiveTrack()!!
-        assertThat("Waypoints should accumulate during tracking", duringTracking.waypoints.size, equalTo(initialWaypoints + testWaypoints.size))
+        // Give any (incorrect) service-side writer a chance to run, then assert the
+        // service really is not a writer: MapViewModel owns the active track.
+        delay(800)
+        assertThat(
+            "Active track must be null right after FGS start (single writer = MapViewModel)",
+            trackRepository.getActiveTrack(),
+            nullValue()
+        )
+        assertTrue(
+            "Starting the FGS must not create completed tracks",
+            trackRepository.getAllTracks().isEmpty()
+        )
 
-        // 4. Stop tracking via notification action (simulates user tapping "Stop" in shade)
-        // This triggers finalizeActiveTrackFromNotification() which saves completed track & clears active
-        TrackingLocationService.stop(context)
-        delay(500) // let FGS finalize
+        // Service is genuinely running: stopping it reports success.
+        val stopped = context.stopService(
+            Intent(context, TrackingLocationService::class.java)
+        )
+        assertTrue("Service should be running after start", stopped)
 
-        // 5. Verify: active track cleared, completed track saved
-        val activeAfterStop = trackRepository.getActiveTrack()
-        assertThat("Active track should be cleared after stop", activeAfterStop, nullValue())
-
-        val allTracks = trackRepository.getAllTracks()
-        assertThat("Should have at least one completed track", allTracks.size, greaterThanOrEqualTo(1))
-
-        val latest = allTracks.first()
-        assertThat("Completed track should have endTime", latest.endTime, notNullValue())
-        assertThat("Completed track should have waypoints", latest.waypoints.size, greaterThanOrEqualTo(testWaypoints.size))
-        assertThat("Completed track name should be set", latest.name, notNullValue())
-        assertThat("Completed track name should not be empty", latest.name, not(emptyString()))
-
-        // 6. Verify track structure integrity
-        assertThat("Track ID should be valid", latest.id, notNullValue())
-        assertThat("Start time should be set", latest.startTime, greaterThan(0L))
-        assertThat("End time should be after start", latest.endTime!!, greaterThan(latest.startTime))
+        // And the foreground notification goes away once stopped.
+        awaitCondition(WAIT_MS) {
+            activeNotifications().none { it.id == TrackingLocationService.NOTIF_ID }
+        }
     }
 
     @Test
-    fun trackRepository_persistsAcrossProcessDeath() = runBlockingTest {
-        // Save a completed track
+    fun notificationStop_finalizesActiveTrack() = runBlocking {
+        // Simulate MapViewModel (the single writer) having created the active track.
+        val startMs = System.currentTimeMillis() - 100_000
+        val active = Track(
+            id = "flow-active-${System.currentTimeMillis()}",
+            name = "Flow Active",
+            peakName = null,
+            waypoints = listOf(
+                Waypoint(35.7219, 51.3347, 1200.0, timestamp = startMs),
+                Waypoint(35.7220, 51.3348, 1205.0, timestamp = startMs + 10_000)
+            ),
+            startTime = startMs,
+            endTime = null,
+            trailPoints = emptyList()
+        )
+        trackRepository.saveActiveTrack(active)
+        assertThat(trackRepository.getActiveTrack(), notNullValue())
+
+        // Subscribe before triggering so the UI-clearing signal is observable.
+        val stoppedSignal = async { app.container.trackingStopped.first() }
+
+        // Tap "Stop" in the notification shade.
+        context.startService(
+            Intent(context, TrackingLocationService::class.java)
+                .setAction(TrackingLocationService.ACTION_STOP)
+        )
+
+        // Finalization happens asynchronously on the service scope.
+        awaitCondition(WAIT_MS) { trackRepository.getActiveTrack() == null }
+
+        // The app-level "tracking stopped" event must be broadcast for the UI.
+        assertTrue(
+            "trackingStopped should be emitted after notification stop",
+            withTimeoutOrNull(5_000) { stoppedSignal.await() } != null
+        )
+
+        // The active track became a completed track with an end time.
+        val completed = trackRepository.getAllTracks().firstOrNull { it.id == active.id }
+        assertThat("Completed track should be saved", completed, notNullValue())
+        assertThat("endTime should be set", completed!!.endTime, notNullValue())
+        assertTrue("endTime must be after startTime", completed.endTime!! >= completed.startTime)
+        assertTrue("waypoints must be preserved", completed.waypoints.size >= active.waypoints.size)
+        assertFalse("name must not be blank", completed.name.isBlank())
+    }
+
+    @Test
+    fun trackRepository_persistsAcrossProcessDeath() = runBlocking {
+        // Save a completed track (what MapViewModel.stopTracking persists).
         val track = Track(
             id = "test-persist-${System.currentTimeMillis()}",
             name = "Persisted Track",
             peakName = "Test Peak",
             waypoints = listOf(
-                Waypoint(35.7219, 51.3347, 1200.0, System.currentTimeMillis()),
-                Waypoint(35.7220, 51.3348, 1205.0, System.currentTimeMillis() + 1000)
+                Waypoint(35.7219, 51.3347, 1200.0, timestamp = System.currentTimeMillis()),
+                Waypoint(35.7220, 51.3348, 1205.0, timestamp = System.currentTimeMillis() + 1000)
             ),
             startTime = System.currentTimeMillis() - 3600000,
             endTime = System.currentTimeMillis(),
@@ -118,10 +160,12 @@ class TrackingFlowTest {
         )
         trackRepository.saveTrack(track)
 
-        // Create new repository instance (simulates process restart)
-        val newRepo = TrackRepository(context)
-        val all = newRepo.getAllTracks()
-        val found = all.firstOrNull { it.id == track.id }
+        // A fresh repository instance (same DB) simulates a process restart.
+        val freshRepo = TrackRepository(
+            context,
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        )
+        val found = freshRepo.getAllTracks().firstOrNull { it.id == track.id }
 
         assertThat("Track should survive repository recreation", found, notNullValue())
         assertThat("Waypoints should persist", found!!.waypoints.size, equalTo(2))
@@ -129,15 +173,15 @@ class TrackingFlowTest {
     }
 
     @Test
-    fun gpxRoundTrip_importExport_preservesWaypoints() = runBlockingTest {
+    fun gpxRoundTrip_importExport_preservesWaypoints() = runBlocking {
         val original = Track(
             id = "gpx-test-${System.currentTimeMillis()}",
             name = "GPX Round Trip",
             peakName = "GPX Peak",
             waypoints = listOf(
-                Waypoint(35.7219, 51.3347, 1200.0, 1_700_000_000_000L),
-                Waypoint(35.7220, 51.3348, 1205.0, 1_700_000_001_000L),
-                Waypoint(35.7221, 51.3349, 1210.0, 1_700_000_002_000L)
+                Waypoint(35.7219, 51.3347, 1200.0, timestamp = 1_700_000_000_000L),
+                Waypoint(35.7220, 51.3348, 1205.0, timestamp = 1_700_000_001_000L),
+                Waypoint(35.7221, 51.3349, 1210.0, timestamp = 1_700_000_002_000L)
             ),
             startTime = 1_700_000_000_000L,
             endTime = 1_700_000_002_000L,
@@ -152,7 +196,11 @@ class TrackingFlowTest {
         // Import back
         val imported = com.peaks.tracker.data.util.GpxExporter.fromGpx(gpx!!)
         assertThat("Imported track should not be null", imported, notNullValue())
-        assertThat("Waypoint count preserved", imported!!.waypoints.size, equalTo(original.waypoints.size))
+        assertThat(
+            "Waypoint count preserved",
+            imported!!.waypoints.size,
+            equalTo(original.waypoints.size)
+        )
 
         for (i in original.waypoints.indices) {
             val o = original.waypoints[i]
@@ -161,5 +209,23 @@ class TrackingFlowTest {
             assertThat("Lon preserved", imp.lon, equalTo(o.lon))
             assertThat("Elevation preserved", imp.elevation, equalTo(o.elevation))
         }
+    }
+
+    private fun activeNotifications(): List<android.service.notification.StatusBarNotification> {
+        val am = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return am.activeNotifications.toList()
+    }
+
+    private suspend fun awaitCondition(timeoutMs: Long, condition: suspend () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            delay(100)
+        }
+        fail("Condition not met within ${timeoutMs}ms")
+    }
+
+    companion object {
+        private const val WAIT_MS = 8_000L
     }
 }
