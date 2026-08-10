@@ -241,6 +241,30 @@ object MapTileSources {
         }
     }
 
+    /**
+     * Esri World Terrain Base — colorized hypsometric relief, the "3D look" map
+     * (jpeg256 tiles: hi-res JPEG).
+     */
+    val ESRI_TERRAIN: OnlineTileSourceBase = object : OnlineTileSourceBase(
+        "EsriTerrain",
+        0,
+        14,
+        256,
+        "",
+        arrayOf(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/"
+        ),
+        "Tiles © Esri — Source: Esri",
+        TileSourcePolicy(/* maxConcurrent */ 4, BULK_OK or FLAG_UA)
+    ) {
+        override fun getTileURLString(pMapTileIndex: Long): String {
+            val z = MapTileIndex.getZoom(pMapTileIndex)
+            val x = MapTileIndex.getX(pMapTileIndex)
+            val y = MapTileIndex.getY(pMapTileIndex)
+            return "${baseUrl}$z/$y/$x"
+        }
+    }
+
     /** OSM Germany style — often reachable alternate mirror. */
     val OSM_DE: OnlineTileSourceBase = XYTileSource(
         "OsmDe",
@@ -289,6 +313,7 @@ object MapTileSources {
             add(OPEN_TOPO_MAP)
             add(ESRI_WORLD_TOPO)
             add(ESRI_HILLSHADE)
+            add(ESRI_TERRAIN)
             add(CYCLOSM)
             add(ESRI_STREETS)
             add(OSM_FRANCE)
@@ -315,6 +340,7 @@ object MapTileSources {
         CARTO_VOYAGER,
         CYCLOSM,
         ESRI_WORLD_TOPO, // fast when CloudFront is open
+        ESRI_TERRAIN,    // relief "3D look"
         OPEN_TOPO_MAP    // contours last (rate-limited)
     )
 
@@ -339,6 +365,7 @@ object MapTileSources {
     fun avgTileBytes(source: OnlineTileSourceBase): Long = when (source.name()) {
         ESRI_SATELLITE.name() -> 220_000L
         ESRI_WORLD_TOPO.name(), OPEN_TOPO_MAP.name() -> 95_000L
+        ESRI_TERRAIN.name() -> 60_000L
         else -> 120_000L
     }
 
@@ -348,6 +375,7 @@ object MapTileSources {
         OPEN_TOPO_MAP.name() -> "Topography (contours)"
         ESRI_WORLD_TOPO.name() -> "Esri Topo"
         ESRI_HILLSHADE.name() -> "3D Hillshade"
+        ESRI_TERRAIN.name() -> "Terrain (3D relief)"
         CYCLOSM.name() -> "CyclOSM (trails)"
         ESRI_STREETS.name() -> "Navigation Streets"
         OSM_FRANCE.name() -> "OSM France"
@@ -368,6 +396,7 @@ object MapTileSources {
         OPEN_TOPO_MAP.name() -> "Contour lines — good for hiking"
         ESRI_WORLD_TOPO.name() -> "Fast Esri topo when CDN is open"
         ESRI_HILLSHADE.name() -> "Shaded relief — 3D terrain look"
+        ESRI_TERRAIN.name() -> "Color relief — hypsometric 3D look"
         CYCLOSM.name() -> "Paths & tracks emphasized"
         ESRI_STREETS.name() -> "Clear street navigation basemap"
         OSM_FRANCE.name() -> "Often reachable from Iran"

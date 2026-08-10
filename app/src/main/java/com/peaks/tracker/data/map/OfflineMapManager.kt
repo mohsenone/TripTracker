@@ -216,6 +216,7 @@ class OfflineMapManager(
                     // still gets a terrain-style map instead of plain streets.
                     val topoFall = listOfNotNull(
                         MapTileSources.ESRI_WORLD_TOPO.takeIf { it.name() != style.name() },
+                        MapTileSources.ESRI_TERRAIN.takeIf { it.name() != style.name() },
                         MapTileSources.CYCLOSM.takeIf { it.name() != style.name() },
                     )
                     addAll(topoFall)
@@ -329,7 +330,12 @@ class OfflineMapManager(
             dst.execSQL("CREATE TABLE IF NOT EXISTS metadata (name TEXT, value TEXT)")
             dst.execSQL("CREATE TABLE IF NOT EXISTS tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)")
             dst.execSQL("CREATE INDEX IF NOT EXISTS tile_index ON tiles (zoom_level, tile_column, tile_row)")
-            val format = if (style.name() == MapTileSources.ESRI_SATELLITE.name()) "jpg" else "png"
+            val format = when {
+                style.name() == MapTileSources.ESRI_SATELLITE.name() ||
+                    style.name() == MapTileSources.ESRI_WORLD_TOPO.name() ||
+                    style.name() == MapTileSources.ESRI_TERRAIN.name() -> "jpg"
+                else -> "png"
+            }
             fun meta(name: String, value: String) {
                 dst.execSQL("INSERT OR REPLACE INTO metadata VALUES (?, ?)", arrayOf(name, value))
             }

@@ -161,7 +161,11 @@ class ResumableTileDownloader(
             }
 
             var activeFetch = sources.first()
-            var consecutiveHttpFails = 0
+            // Per-source blacklist: a source that fails its last 3 attempts is dead
+            // for this run (blocked CDN / filtered domain). Without this, every tile
+            // pays the full timeout penalty of dead sources — 20k tiles × 30s = days.
+            val sourceFails = HashMap<String, Int>()
+            val blacklisted = HashSet<String>()
             val maxConcurrent = activeFetch.tileSourcePolicy.maxConcurrent.coerceIn(2, 8)
             val semaphore = Semaphore(maxConcurrent)
 
@@ -179,9 +183,13 @@ class ResumableTileDownloader(
                                 try {
                                     coroutineContext.ensureActive()
 
-                                    // Try active URL first, then other CDNs; always write as cacheSource.
-                                    val ordered = listOf(activeFetch) +
-                                        sources.filter { it.name() != activeFetch.name() }
+                                    // Try active source first, then sources still alive.
+                                    val ordered = buildList {
+                                        if (activeFetch.name() !in blacklisted) add(activeFetch)
+                                        addAll(sources.filter {
+                                            it.name() != activeFetch.name() && it.name() !in blacklisted
+                                        })
+                                    }
                                     var ok = false
                                     var lastError: String? = null
                                     for (fetchSrc in ordered) {
@@ -195,10 +203,10 @@ class ResumableTileDownloader(
                                             )
                                         ) {
                                             is Fetch.Ok -> {
+                                                sourceFails[fetchSrc.name()] = 0
                                                 bytesCounter.addAndGet(r.bytes)
                                                 downloadedCounter.incrementAndGet()
                                                 doneCounter.incrementAndGet()
-                                                consecutiveHttpFails = 0
                                                 activeFetch = fetchSrc
                                                 ok = true
                                                 break
@@ -212,7 +220,12 @@ class ResumableTileDownloader(
                                             }
                                             is Fetch.Error -> {
                                                 lastError = r.message
-                                                consecutiveHttpFails++
+                                                val fails = (sourceFails[fetchSrc.name()] ?: 0) + 1
+                                                sourceFails[fetchSrc.name()] = fails
+                                                if (fails >= 3 && fetchSrc.name() !in blacklisted) {
+                                                    blacklisted += fetchSrc.name()
+                                                    Log.i(TAG, "Blacklist ${fetchSrc.name()} (blocked; 3 fails)")
+                                                }
                                                 // Rate-limit: brief backoff so Iranian / shared CDNs recover
                                                 if (r.message.contains("rate-limit") ||
                                                     r.message.contains("429") ||
@@ -230,17 +243,6 @@ class ResumableTileDownloader(
                                         failedCounter.incrementAndGet()
                                         doneCounter.incrementAndGet()
                                         Log.w(TAG, "tile fail z=$z ${MapTileIndex.toString(tileIndex)}: $lastError")
-                                        // Fail over faster (6 consecutive) — blocked CDNs (e.g. Esri in IR)
-                                        if (consecutiveHttpFails >= 6) {
-                                            val next = sources.firstOrNull {
-                                                it.name() != activeFetch.name()
-                                            }
-                                            if (next != null) {
-                                                Log.i(TAG, "Failover ${activeFetch.name()} → ${next.name()}")
-                                                activeFetch = next
-                                                consecutiveHttpFails = 0
-                                            }
-                                        }
                                     }
                                     progressMutex.withLock { emit(z, activeFetch.name()) }
                                 } finally {
