@@ -76,7 +76,9 @@ import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.model.PlaceCategory
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.util.GeoUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -127,9 +129,11 @@ fun Terrain3DScreen(
     var selectedPeak by remember { mutableStateOf<Pair<String, String>?>(null) } // name to elevation
     var styleReady by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var tapped by remember { mutableStateOf<TappedPoint?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val activeTrack by trackRepo.activeTrackFlow.collectAsStateWithLifecycle(initialValue = null)
+    val gps by mapViewModel.gpsHud.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -149,13 +153,40 @@ fun Terrain3DScreen(
         peaksJson?.let { ensurePeaksLayer(map, it) }
     }
 
-    // Live track polyline (recording is app-wide via the shared repository + FGS).
+    // Live track polyline (recording is app-wide via the shared MapViewModel writer).
     LaunchedEffect(activeTrack, styleReady) {
         if (!styleReady) return@LaunchedEffect
         val map = mapRef[0] ?: return@LaunchedEffect
         val style = map.getStyle() ?: return@LaunchedEffect
         val source = style.getSourceAs<GeoJsonSource>("track-line") ?: return@LaunchedEffect
         source.setGeoJson(buildTrackGeoJson(activeTrack))
+    }
+
+    // My-location marker (blue dot) — driven by the shared VM's GPS HUD.
+    LaunchedEffect(gps.gpsHasFix, gps.userLat, gps.userLon, styleReady) {
+        if (!styleReady || !gps.gpsHasFix) return@LaunchedEffect
+        val map = mapRef[0] ?: return@LaunchedEffect
+        val style = map.getStyle() ?: return@LaunchedEffect
+        style.getSourceAs<GeoJsonSource>("user-loc")
+            ?.setGeoJson(pointFeatureJson(gps.userLat, gps.userLon))
+    }
+
+    // Tapped-point marker stays while its elevation card is shown.
+    LaunchedEffect(tapped, styleReady) {
+        if (!styleReady) return@LaunchedEffect
+        val map = mapRef[0] ?: return@LaunchedEffect
+        val style = map.getStyle() ?: return@LaunchedEffect
+        val json = tapped?.let { pointFeatureJson(it.lat, it.lon) }
+            ?: "{\"type\":\"FeatureCollection\",\"features\":[]}"
+        style.getSourceAs<GeoJsonSource>("tap-point")?.setGeoJson(json)
+    }
+
+    // Elevation of the tapped point, decoded from our own DEM tiles (terrarium) —
+    // same data the terrain mesh is built from, served by the reachable API host.
+    LaunchedEffect(tapped) {
+        val t = tapped ?: return@LaunchedEffect
+        if (t.elevation != null) return@LaunchedEffect
+        tapped = t.copy(elevation = demElevationAt(t.lat, t.lon))
     }
 
     DisposableEffect(lifecycle, mapView) {
@@ -193,6 +224,8 @@ fun Terrain3DScreen(
                     )
                     ensurePeaksLayer(map, peaksJson)
                     ensureTrackLayer(map)
+                    ensureUserLocLayer(map)
+                    ensureTapPointLayer(map)
                     styleReady = true
                     map.addOnMapClickListener { clickLatLng ->
                         val style = map.getStyle() ?: return@addOnMapClickListener false
@@ -201,10 +234,12 @@ fun Terrain3DScreen(
                         if (hit != null) {
                             selectedPeak = (hit.getStringProperty("name") ?: "قله") to
                                 (hit.getNumberProperty("ele")?.toString() ?: "")
+                            tapped = null
                             true
                         } else {
                             selectedPeak = null
-                            false
+                            tapped = TappedPoint(clickLatLng.latitude, clickLatLng.longitude, null)
+                            true
                         }
                     }
                 }
@@ -256,7 +291,8 @@ fun Terrain3DScreen(
             FilledIconButton(
                 onClick = {
                     val map = mapRef[0] ?: return@FilledIconButton
-                    val loc = currentLocation(context)
+                    val loc = if (gps.gpsHasFix) gps.userLat to gps.userLon
+                    else currentLocation(context)
                     if (loc != null) {
                         map.animateCamera(
                             CameraUpdateFactory.newCameraPosition(
@@ -413,6 +449,42 @@ fun Terrain3DScreen(
                 }
             }
         }
+
+        // Tapped point → elevation (from our DEM; same data as the terrain mesh).
+        tapped?.let { t ->
+            Card(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 72.dp)
+                    .widthIn(max = 320.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                )
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("ارتفاع نقطه", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            t.elevation?.let { "${it.toInt()} متر" } ?: "در حال محاسبه…",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            String.format(java.util.Locale.US, "%.5f, %.5f", t.lat, t.lon),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { tapped = null }) {
+                        Icon(Icons.Filled.Close, contentDescription = "بستن")
+                    }
+                }
+            }
+        }
     }
 
     if (showMenu) {
@@ -504,6 +576,96 @@ private fun ensureTrackLayer(map: MapLibreMap) {
     }
 }
 
+private fun ensureUserLocLayer(map: MapLibreMap) {
+    val style = map.getStyle() ?: return
+    if (style.getLayer("user-loc-layer") == null) {
+        style.addSource(GeoJsonSource("user-loc", "{\"type\":\"FeatureCollection\",\"features\":[]}"))
+        val layer = CircleLayer("user-loc-layer", "user-loc")
+        layer.setProperties(
+            PropertyValue("circle-radius", 7f),
+            PropertyValue("circle-color", "#1E88E5"),
+            PropertyValue("circle-stroke-width", 2f),
+            PropertyValue("circle-stroke-color", "#FFFFFF")
+        )
+        style.addLayer(layer)
+    }
+}
+
+private fun ensureTapPointLayer(map: MapLibreMap) {
+    val style = map.getStyle() ?: return
+    if (style.getLayer("tap-point-layer") == null) {
+        style.addSource(GeoJsonSource("tap-point", "{\"type\":\"FeatureCollection\",\"features\":[]}"))
+        val layer = CircleLayer("tap-point-layer", "tap-point")
+        layer.setProperties(
+            PropertyValue("circle-radius", 8f),
+            PropertyValue("circle-color", "#FFB300"),
+            PropertyValue("circle-stroke-width", 2f),
+            PropertyValue("circle-stroke-color", "#FFFFFF")
+        )
+        style.addLayer(layer)
+    }
+}
+
+/** Point tapped on the 3D map; elevation filled in async from our DEM tiles. */
+private data class TappedPoint(val lat: Double, val lon: Double, val elevation: Double?)
+
+private fun pointFeatureJson(lat: Double, lon: Double): String {
+    val fc = JsonObject()
+    fc.addProperty("type", "FeatureCollection")
+    val f = JsonObject()
+    f.addProperty("type", "Feature")
+    val g = JsonObject()
+    g.addProperty("type", "Point")
+    val coords = JsonArray()
+    coords.add(lon)
+    coords.add(lat)
+    g.add("coordinates", coords)
+    f.add("geometry", g)
+    val features = JsonArray()
+    features.add(f)
+    fc.add("features", features)
+    return fc.toString()
+}
+
+/**
+ * Elevation (metres) at a lat/lon from our terrarium-encoded DEM tile (z=14).
+ * Same tiles the 3D terrain mesh is rendered from — so the number matches what
+ * the user sees, and the host is reachable from Iran (unlike Open-Elevation).
+ */
+private suspend fun demElevationAt(lat: Double, lon: Double): Double? = withContext(Dispatchers.IO) {
+    try {
+        val z = 14
+        val n = 1 shl z
+        val x = ((lon + 180.0) / 360.0 * n).toInt().coerceIn(0, n - 1)
+        val mercY =
+            (1.0 - Math.log(Math.tan(Math.toRadians(lat)) + 1.0 / Math.cos(Math.toRadians(lat))) / Math.PI) /
+                2.0 * n
+        val y = mercY.toInt().coerceIn(0, n - 1)
+        val url = "${BuildConfig.PEAKS_API_BASE_URL}dem/$z/$x/$y.png"
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("User-Agent", "PeaksTracker/2.15")
+        val bytes = conn.inputStream.use { it.readBytes() }
+        conn.disconnect()
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: return@withContext null
+        val px = ((lon + 180.0) / 360.0 * n - x) * 256.0
+        val py = (mercY - y) * 256.0
+        val c = bmp.getPixel(
+            px.toInt().coerceIn(0, bmp.width - 1),
+            py.toInt().coerceIn(0, bmp.height - 1)
+        )
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        val elev = (r * 256.0 + g + b / 256.0) - 32768.0
+        if (elev < -1000.0) null else elev
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private fun buildTrackGeoJson(track: Track?): String {
     val fc = JsonObject()
     fc.addProperty("type", "FeatureCollection")
@@ -568,8 +730,8 @@ private fun currentLocation(context: android.content.Context): Pair<Double, Doub
 
 /**
  * One style, four raster basemaps (visibility-toggled, no reload flicker) +
- * DEM hillshade + real terrain mesh + sky. DEM tiles from our own proxy
- * because S3/MapTiler DEM hosts are unreachable from Iran.
+ * DEM hillshade + real terrain mesh + sky. All tiles come from our own proxy
+ * (/tile + /dem) because the original CDN hosts are blocked/slow from Iran.
  */
 private val TERRAIN_STYLE_JSON = """
 {
@@ -578,9 +740,7 @@ private val TERRAIN_STYLE_JSON = """
     "base-osm": {
       "type": "raster",
       "tiles": [
-        "https://a.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",
-        "https://b.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png",
-        "https://c.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png"
+        "${BuildConfig.PEAKS_API_BASE_URL}tile/OSMFrance/{z}/{x}/{y}"
       ],
       "tileSize": 256,
       "maxzoom": 19,
@@ -589,9 +749,7 @@ private val TERRAIN_STYLE_JSON = """
     "base-topo": {
       "type": "raster",
       "tiles": [
-        "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
-        "https://b.tile.opentopomap.org/{z}/{x}/{y}.png",
-        "https://c.tile.opentopomap.org/{z}/{x}/{y}.png"
+        "${BuildConfig.PEAKS_API_BASE_URL}tile/OpenTopoMap/{z}/{x}/{y}"
       ],
       "tileSize": 256,
       "maxzoom": 17,
@@ -600,7 +758,7 @@ private val TERRAIN_STYLE_JSON = """
     "base-sat": {
       "type": "raster",
       "tiles": [
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+        "${BuildConfig.PEAKS_API_BASE_URL}tile/EsriSatellite/{z}/{x}/{y}"
       ],
       "tileSize": 256,
       "maxzoom": 19,
@@ -609,9 +767,7 @@ private val TERRAIN_STYLE_JSON = """
     "base-dark": {
       "type": "raster",
       "tiles": [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
+        "${BuildConfig.PEAKS_API_BASE_URL}tile/CartoDark/{z}/{x}/{y}"
       ],
       "tileSize": 256,
       "maxzoom": 20,
