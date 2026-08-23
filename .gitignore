@@ -26,3 +26,6 @@ server/data/.admin_token
 server/data/.jwt_secret
 server/data/peaks.db
 server/data/uploads/
+
+server/.venv/
+server/data/
