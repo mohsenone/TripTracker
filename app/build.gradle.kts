@@ -17,8 +17,8 @@ android {
             abiFilters += listOf("arm64-v8a")
         }
         // 2.14.1 was last published; this build is the offline-map fix release.
-        versionCode = 58
-        versionName = "2.15.0"
+        versionCode = 61
+        versionName = "2.17.0"
 
         // Community trails API (Wikiloc-style). Override via env / local.properties / -PPEAKS_API_BASE_URL=
         val peaksApiFromEnv = System.getenv("PEAKS_API_BASE_URL")?.trim().orEmpty()

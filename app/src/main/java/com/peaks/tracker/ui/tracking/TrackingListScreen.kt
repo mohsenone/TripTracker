@@ -17,6 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.peaks.tracker.ui.components.EmptyState
+import com.peaks.tracker.ui.components.IconBadge
+import com.peaks.tracker.ui.components.PeakTopBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,23 +84,14 @@ fun TrackingListScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(AppStrings.get(R.string.t_cc579a6a3173)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, AppStrings.get(R.string.t_a7976da7948a))
-                    }
-                },
+            PeakTopBar(
+                title = AppStrings.get(R.string.t_cc579a6a3173),
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = { pickGpxLauncher.launch("*/*") }) {
                         Icon(Icons.Filled.FolderOpen, AppStrings.get(R.string.t_b3158f98c809))
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                }
             )
         },
         floatingActionButton = {
@@ -120,40 +114,25 @@ fun TrackingListScreen(
             }
         } else if (state.tracks.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(24.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Timeline,
-                        null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        AppStrings.get(R.string.t_ce33c3b1eed7),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        AppStrings.get(R.string.t_af97532e0374),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = { pickGpxLauncher.launch("*/*") }) {
-                        Icon(Icons.Filled.UploadFile, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(AppStrings.get(R.string.t_442cdf8a7501))
+                EmptyState(
+                    icon = Icons.Filled.Timeline,
+                    title = AppStrings.get(R.string.t_ce33c3b1eed7),
+                    body = AppStrings.get(R.string.t_af97532e0374),
+                    action = {
+                        Button(
+                            onClick = { pickGpxLauncher.launch("*/*") },
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(Icons.Filled.UploadFile, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(AppStrings.get(R.string.t_442cdf8a7501))
+                        }
+                        importMessage?.let {
+                            Spacer(Modifier.height(12.dp))
+                            Text(it, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
-                    importMessage?.let {
-                        Spacer(Modifier.height(12.dp))
-                        Text(it, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
+                )
             }
         } else {
             LazyColumn(
@@ -326,15 +305,11 @@ private fun TrackCard(
             .then(
                 if (canApply) Modifier.clickable(onClick = onApply) else Modifier
             ),
-        shape = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        colors = if (canApply) {
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        } else {
-            CardDefaults.cardColors()
-        }
+        shape = RoundedCornerShape(20.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -342,6 +317,13 @@ private fun TrackCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconBadge(
+                    Icons.Filled.Timeline,
+                    MaterialTheme.colorScheme.primary,
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = track.name,
                     style = MaterialTheme.typography.titleMedium,

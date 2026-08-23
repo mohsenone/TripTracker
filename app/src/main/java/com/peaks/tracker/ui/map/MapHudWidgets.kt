@@ -101,15 +101,21 @@ fun MapHudWidgets(
 
         if (showAltitude || showSpeed) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 4.dp,
-                shadowElevation = 3.dp,
-                modifier = Modifier.wrapContentSize()
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                tonalElevation = 2.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .wrapContentSize()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.18f),
+                        RoundedCornerShape(18.dp)
+                    )
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (showAltitude) {
                         HudRow(
@@ -117,7 +123,7 @@ fun MapHudWidgets(
                                 Icon(
                                     Icons.Filled.Terrain,
                                     contentDescription = null,
-                                    tint = Color(0xFF2E7D32),
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
@@ -133,7 +139,7 @@ fun MapHudWidgets(
                                 Icon(
                                     Icons.Filled.Speed,
                                     contentDescription = null,
-                                    tint = Color(0xFF1565C0),
+                                    tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
@@ -147,7 +153,7 @@ fun MapHudWidgets(
                         if (gpsOk) stringResource(R.string.gps_fix)
                         else stringResource(R.string.gps_searching),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (gpsOk) Color(0xFF2E7D32)
+                        color = if (gpsOk) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.error,
                         fontSize = 9.sp
                     )
@@ -172,7 +178,7 @@ private fun CompassRoseWidget(
     val onSurface = MaterialTheme.colorScheme.onSurface
     val northRed = Color(0xFFE53935)
     val tick = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    val ring = if (gpsOk) Color(0xFF1E88E5) else Color(0xFF90A4AE)
+    val ring = if (gpsOk) MaterialTheme.colorScheme.secondary else Color(0xFF90A4AE)
 
     Box(
         modifier = modifier

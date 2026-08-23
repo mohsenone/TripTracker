@@ -50,7 +50,13 @@ data class MapGpsHudState(
     val bearingToTarget: Double? = null,
     val distanceToNavEnd: Double? = null,
     val bearingToNavEnd: Double? = null,
-    val navProgressIndex: Int = 0
+    val navProgressIndex: Int = 0,
+    val gpsCourseDeg: Float = 0f,
+    val hasGpsCourse: Boolean = false,
+    val navTurn: NavTurn = NavTurn.STRAIGHT,
+    val navTurnDistanceM: Double? = null,
+    val etaMinutes: Int? = null,
+    val navOffRoute: Boolean = false
 )
 
 /**
@@ -114,7 +120,9 @@ data class MapUiState(
     val isLoadingCommunity: Boolean = false,
     val selectedCommunityTrailId: String? = null,
     /** One-shot user-visible error (community nav, etc.). */
-    val mapMessage: String? = null
+    val mapMessage: String? = null,
+    /** Waze-like driving camera + speedometer + car routing. */
+    val drivingMode: Boolean = false
 )
 
 class MapViewModel(application: Application) : AndroidViewModel(application) {
@@ -125,12 +133,41 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val locationService = container.locationService
     private val prefs = container.prefs
     private val networkMonitor = container.networkMonitor
+    private val weatherRepository = container.weatherRepository
 
-    private val _uiState = MutableStateFlow(MapUiState(isOnline = networkMonitor.isOnline))
+    private val startPos = run {
+        val last = locationService.getLastStatus()
+        when {
+            last != null -> Triple(last.lat, last.lon, true)
+            prefs.hasLastMapLocation -> Triple(prefs.lastMapLat, prefs.lastMapLon, false)
+            else -> Triple(35.7219, 51.3347, false)
+        }
+    }
+
+    private val _uiState = MutableStateFlow(
+        MapUiState(
+            isOnline = networkMonitor.isOnline,
+            userLat = startPos.first,
+            userLon = startPos.second,
+            lastKnownLat = startPos.first,
+            lastKnownLon = startPos.second,
+            gpsHasFix = startPos.third,
+            drivingMode = prefs.drivingMode
+        )
+    )
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
 
-    private val _gpsHud = MutableStateFlow(MapGpsHudState())
+    private val _gpsHud = MutableStateFlow(
+        MapGpsHudState(
+            userLat = startPos.first,
+            userLon = startPos.second,
+            gpsHasFix = startPos.third
+        )
+    )
     val gpsHud: StateFlow<MapGpsHudState> = _gpsHud.asStateFlow()
+
+    private val _weather = MutableStateFlow<com.peaks.tracker.data.model.WeatherSnapshot?>(null)
+    val weather: StateFlow<com.peaks.tracker.data.model.WeatherSnapshot?> = _weather.asStateFlow()
 
     private var searchJob: Job? = null
     private var routeJob: Job? = null
@@ -139,6 +176,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private var gpsJob: Job? = null
     private var lastActiveSaveMs: Long = 0L
     private var lastUiMirrorMs: Long = 0L
+    private var lastDriveRecalcMs: Long = 0L
+    private var driveRecalcJob: Job? = null
+    private var weatherJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -325,6 +365,23 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         null
                     }
+                    val hasCourse = status.hasFix && status.speedMps >= 0.8f
+                    val instr = if (navMetrics != null && prevUi.appliedTrack != null) {
+                        NavGuidance.instruction(
+                            track = prevUi.appliedTrack,
+                            progressIndex = navMetrics.nearestIndex,
+                            lat = status.lat,
+                            lon = status.lon,
+                            remainingM = navMetrics.remainingM,
+                            speedMps = status.speedMps,
+                            nearestDistM = navMetrics.nearestDistM
+                        )
+                    } else {
+                        null
+                    }
+                    if (prevUi.drivingMode && navMetrics != null && navMetrics.nearestDistM > 90) {
+                        maybeRecalcDriving(status.lat, status.lon)
+                    }
 
                     // High-frequency path: HUD only (avoids recomposing the whole map tree).
                     _gpsHud.value = MapGpsHudState(
@@ -345,13 +402,22 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         bearingToTarget = bearingTarget,
                         distanceToNavEnd = navMetrics?.remainingM ?: prevHud.distanceToNavEnd,
                         bearingToNavEnd = navMetrics?.bearingToEnd ?: prevHud.bearingToNavEnd,
-                        navProgressIndex = navMetrics?.nearestIndex ?: prevHud.navProgressIndex
+                        navProgressIndex = navMetrics?.nearestIndex ?: prevHud.navProgressIndex,
+                        gpsCourseDeg = if (hasCourse) status.bearing else prevHud.gpsCourseDeg,
+                        hasGpsCourse = hasCourse || prevHud.hasGpsCourse,
+                        navTurn = instr?.turn ?: NavTurn.STRAIGHT,
+                        navTurnDistanceM = instr?.distanceM,
+                        etaMinutes = instr?.etaMinutes,
+                        navOffRoute = instr?.offRoute ?: false
                     )
 
                     // Low-frequency mirror into structural state (first fix / every 5s).
                     val now = System.currentTimeMillis()
                     if (justGotFix || now - lastUiMirrorMs > 5_000L) {
                         lastUiMirrorMs = now
+                        if (status.hasFix) {
+                            prefs.saveLastMapLocation(status.lat, status.lon)
+                        }
                         _uiState.update {
                             it.copy(
                                 userLat = status.lat,
@@ -386,6 +452,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         fetchElevationForUser(status.lat, status.lon)
                     }
 
+                    if (status.hasFix) {
+                        maybeRefreshWeather(status.lat, status.lon, force = justGotFix)
+                    }
+
                     if (justGotFix) {
                         // First real fix: reload nearby data around actual position.
                         loadPeaksNearby()
@@ -412,13 +482,14 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private data class NavMetrics(
         val remainingM: Double,
         val bearingToEnd: Double,
-        val nearestIndex: Int
+        val nearestIndex: Int,
+        val nearestDistM: Double = 0.0
     )
 
     private fun computeNavMetrics(lat: Double, lon: Double, track: Track): NavMetrics {
         val wps = track.waypoints
         if (wps.isEmpty()) {
-            return NavMetrics(0.0, 0.0, 0)
+            return NavMetrics(0.0, 0.0, 0, 0.0)
         }
         var nearest = 0
         var nearestD = Double.MAX_VALUE
@@ -448,7 +519,62 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         }
         val end = wps.last()
         val bearingEnd = GeoUtils.bearingDegrees(lat, lon, end.lat, end.lon)
-        return NavMetrics(remaining, bearingEnd, nearest)
+        return NavMetrics(remaining, bearingEnd, nearest, nearestD)
+    }
+
+    fun setDrivingMode(on: Boolean) {
+        prefs.drivingMode = on
+        _uiState.update { it.copy(drivingMode = on) }
+        if (on && _uiState.value.isNavigating) {
+            maybeRecalcDriving(_gpsHud.value.userLat, _gpsHud.value.userLon, force = true)
+        }
+    }
+
+    private suspend fun fetchNavRoute(
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double
+    ) = if (_uiState.value.drivingMode) {
+        peakRepository.getDrivingRouteWithOfflineCache(startLat, startLon, endLat, endLon)
+    } else {
+        peakRepository.getWalkingRouteWithOfflineCache(startLat, startLon, endLat, endLon)
+    }
+
+    private fun routeProfile(): String =
+        if (_uiState.value.drivingMode) "driving" else "foot"
+
+    private fun maybeRecalcDriving(lat: Double, lon: Double, force: Boolean = false) {
+        if (!_uiState.value.drivingMode || !_uiState.value.isNavigating) return
+        if (driveRecalcJob?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastDriveRecalcMs < 14_000L) return
+        lastDriveRecalcMs = now
+        val track = _uiState.value.appliedTrack ?: return
+        val end = track.waypoints.lastOrNull() ?: return
+        driveRecalcJob = viewModelScope.launch {
+            val pts = peakRepository.getDrivingRouteWithOfflineCache(lat, lon, end.lat, end.lon)
+            if (pts != null && pts.size >= 2 &&
+                _uiState.value.isNavigating && _uiState.value.drivingMode
+            ) {
+                val newTrack = track.copy(
+                    waypoints = pts.map {
+                        com.peaks.tracker.data.model.Waypoint(lat = it.lat, lon = it.lon)
+                    }
+                )
+                val metrics = computeNavMetrics(lat, lon, newTrack)
+                _uiState.update {
+                    it.copy(
+                        appliedTrack = newTrack,
+                        route = pts,
+                        routeDistance = computeRouteDistance(pts),
+                        distanceToNavEnd = metrics.remainingM,
+                        bearingToNavEnd = metrics.bearingToEnd,
+                        navProgressIndex = metrics.nearestIndex
+                    )
+                }
+            }
+        }
     }
 
     /** Apply a saved track on the map and enter live third-person navigation. */
@@ -507,6 +633,25 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val normalized = ((azimuth % 360f) + 360f) % 360f
         _gpsHud.update {
             it.copy(userBearing = normalized, hasCompassHeading = true)
+        }
+    }
+
+    fun refreshWeather() {
+        val g = _gpsHud.value
+        maybeRefreshWeather(g.userLat, g.userLon, force = true)
+    }
+
+    private fun maybeRefreshWeather(lat: Double, lon: Double, force: Boolean) {
+        if (!networkMonitor.isOnline) return
+        if (weatherJob?.isActive == true) return
+        val prev = _weather.value
+        if (!force && prev != null) {
+            val age = System.currentTimeMillis() - prev.fetchedAtMs
+            val moved = GeoUtils.haversineMeters(prev.lat, prev.lon, lat, lon)
+            if (age < 8 * 60_000L && moved < 2_500) return
+        }
+        weatherJob = viewModelScope.launch {
+            _weather.value = weatherRepository.fetch(lat, lon, force)
         }
     }
 
@@ -703,9 +848,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         routeJob = viewModelScope.launch {
             val routePts = try {
                 if (startLat != 0.0 || startLon != 0.0) {
-                    peakRepository.getWalkingRouteWithOfflineCache(
-                        startLat, startLon, peak.lat, peak.lon
-                    )
+                    fetchNavRoute(startLat, startLon, peak.lat, peak.lon)
                 } else null
             } catch (_: Exception) {
                 null
@@ -742,7 +885,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     peakRepository.saveRouteForOffline(
-                        "foot", startLat, startLon, peak.lat, peak.lon, routePts
+                        routeProfile(), startLat, startLon, peak.lat, peak.lon, routePts
                     )
                 }
             } else {
@@ -775,7 +918,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         routeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRoute = true) }
             // Use offline-capable route fetching
-            val route = peakRepository.getWalkingRouteWithOfflineCache(startLat, startLon, peak.lat, peak.lon)
+            val route = fetchNavRoute(startLat, startLon, peak.lat, peak.lon)
             // Ignore stale results if the user selected another peak meanwhile
             val stillCurrent = _uiState.value.targetPeak?.id == peakId ||
                 _uiState.value.selectedPeak?.id == peakId
@@ -791,7 +934,11 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             // Save for offline use
-            route?.let { peakRepository.saveRouteForOffline("foot", startLat, startLon, peak.lat, peak.lon, it) }
+            route?.let {
+                peakRepository.saveRouteForOffline(
+                    routeProfile(), startLat, startLon, peak.lat, peak.lon, it
+                )
+            }
         }
     }
 

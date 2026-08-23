@@ -41,6 +41,8 @@ import com.peaks.tracker.ui.theme.ColorPalette
 import com.peaks.tracker.ui.theme.CompassRose
 import com.peaks.tracker.ui.theme.EmergencyRed
 import com.peaks.tracker.ui.theme.ThemeMode
+import com.peaks.tracker.ui.components.IconBadge
+import com.peaks.tracker.ui.components.PeakTopBar
 import com.peaks.tracker.data.util.AppLanguage
 import com.peaks.tracker.R
 import androidx.compose.ui.res.stringResource
@@ -57,7 +59,8 @@ enum class ToolPage {
     // Phase 2 — camera / sound / light
     MAGNIFIER, NIGHT_CAM, SOUND_METER, HEART_RATE, SCREEN_TORCH,
     // Phase 3 — LAN (no internet)
-    WALKIE_TALKIE, FILE_TRANSFER, LAN_INFO
+    WALKIE_TALKIE, FILE_TRANSFER, LAN_INFO,
+    WEATHER
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -122,51 +125,39 @@ fun ToolsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        when (page) {
-                            ToolPage.HUB -> AppStrings.get(R.string.t_e898e1762306)
-                            ToolPage.COMPASS -> AppStrings.get(R.string.t_0674b23b4caa)
-                            ToolPage.FLASHLIGHT -> AppStrings.get(R.string.t_affcd9e8e03a)
-                            ToolPage.SOS -> AppStrings.get(R.string.t_a4b63ccd5ca1)
-                            ToolPage.DISTANCE -> AppStrings.get(R.string.t_3256d3f1d2c4)
-                            ToolPage.ALTIMETER -> AppStrings.get(R.string.t_8ece16e7b34a)
-                            ToolPage.CONVERTER -> AppStrings.get(R.string.t_65e684a8ae47)
-                            ToolPage.SUN -> AppStrings.get(R.string.t_a8154349e438)
-                            ToolPage.CHECKLIST -> AppStrings.get(R.string.t_fdef6a2cdcbd)
-                            ToolPage.PACE -> AppStrings.get(R.string.t_73c9092d8aa8)
-                            ToolPage.SETTINGS -> AppStrings.get(R.string.t_b67081a58bbf)
-                            ToolPage.OFFLINE_MAPS -> AppStrings.get(R.string.t_186198c3e8b6)
-                            ToolPage.SPEEDOMETER -> AppStrings.get(R.string.t_8f9fc45814e6)
-                            ToolPage.LEVELER -> AppStrings.get(R.string.t_5f7faed9ebd6)
-                            ToolPage.MY_PIN -> AppStrings.get(R.string.t_e2562d3458d6)
-                            ToolPage.AIR_PRESSURE -> AppStrings.get(R.string.t_c60e4c9cd653)
-                            ToolPage.SIGNAL -> AppStrings.get(R.string.t_1e1fa4e65a02)
-                            ToolPage.METAL_DETECTOR -> AppStrings.get(R.string.t_a6509386fdf4)
-                            ToolPage.STEPS -> AppStrings.get(R.string.t_ff925f345fdd)
-                            ToolPage.MAGNIFIER -> AppStrings.get(R.string.t_c6ec80e5881d)
-                            ToolPage.NIGHT_CAM -> AppStrings.get(R.string.t_39a342beb641)
-                            ToolPage.SOUND_METER -> AppStrings.get(R.string.t_cf4db8f1d716)
-                            ToolPage.HEART_RATE -> AppStrings.get(R.string.t_0c6642330c19)
-                            ToolPage.SCREEN_TORCH -> AppStrings.get(R.string.t_339a32ddfb00)
-                            ToolPage.WALKIE_TALKIE -> AppStrings.get(R.string.t_ac2d4f3adf1b)
-                            ToolPage.FILE_TRANSFER -> AppStrings.get(R.string.t_bf73826db5f8)
-                            ToolPage.LAN_INFO -> AppStrings.get(R.string.t_442b0162282f)
-                        }
-                    )
+            PeakTopBar(
+                title = when (page) {
+                    ToolPage.HUB -> AppStrings.get(R.string.t_e898e1762306)
+                    ToolPage.COMPASS -> AppStrings.get(R.string.t_0674b23b4caa)
+                    ToolPage.FLASHLIGHT -> AppStrings.get(R.string.t_affcd9e8e03a)
+                    ToolPage.SOS -> AppStrings.get(R.string.t_a4b63ccd5ca1)
+                    ToolPage.DISTANCE -> AppStrings.get(R.string.t_3256d3f1d2c4)
+                    ToolPage.ALTIMETER -> AppStrings.get(R.string.t_8ece16e7b34a)
+                    ToolPage.CONVERTER -> AppStrings.get(R.string.t_65e684a8ae47)
+                    ToolPage.SUN -> AppStrings.get(R.string.t_a8154349e438)
+                    ToolPage.CHECKLIST -> AppStrings.get(R.string.t_fdef6a2cdcbd)
+                    ToolPage.PACE -> AppStrings.get(R.string.t_73c9092d8aa8)
+                    ToolPage.SETTINGS -> AppStrings.get(R.string.t_b67081a58bbf)
+                    ToolPage.OFFLINE_MAPS -> AppStrings.get(R.string.t_186198c3e8b6)
+                    ToolPage.SPEEDOMETER -> AppStrings.get(R.string.t_8f9fc45814e6)
+                    ToolPage.LEVELER -> AppStrings.get(R.string.t_5f7faed9ebd6)
+                    ToolPage.MY_PIN -> AppStrings.get(R.string.t_e2562d3458d6)
+                    ToolPage.AIR_PRESSURE -> AppStrings.get(R.string.t_c60e4c9cd653)
+                    ToolPage.SIGNAL -> AppStrings.get(R.string.t_1e1fa4e65a02)
+                    ToolPage.METAL_DETECTOR -> AppStrings.get(R.string.t_a6509386fdf4)
+                    ToolPage.STEPS -> AppStrings.get(R.string.t_ff925f345fdd)
+                    ToolPage.MAGNIFIER -> AppStrings.get(R.string.t_c6ec80e5881d)
+                    ToolPage.NIGHT_CAM -> AppStrings.get(R.string.t_39a342beb641)
+                    ToolPage.SOUND_METER -> AppStrings.get(R.string.t_cf4db8f1d716)
+                    ToolPage.HEART_RATE -> AppStrings.get(R.string.t_0c6642330c19)
+                    ToolPage.SCREEN_TORCH -> AppStrings.get(R.string.t_339a32ddfb00)
+                    ToolPage.WALKIE_TALKIE -> AppStrings.get(R.string.t_ac2d4f3adf1b)
+                    ToolPage.FILE_TRANSFER -> AppStrings.get(R.string.t_bf73826db5f8)
+                    ToolPage.LAN_INFO -> AppStrings.get(R.string.t_442b0162282f)
+                    ToolPage.WEATHER -> AppStrings.get(R.string.weather_title)
                 },
-                navigationIcon = {
-                    IconButton(onClick = { navigateUp() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, AppStrings.get(R.string.t_a7976da7948a))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (page == ToolPage.SOS) EmergencyRed
-                    else MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                onBack = { navigateUp() },
+                emergency = page == ToolPage.SOS
             )
         }
     ) { padding ->
@@ -232,6 +223,13 @@ fun ToolsScreen(
             ToolPage.SUN -> SunPage(
                 modifier = Modifier.padding(padding),
                 state = state
+            )
+            ToolPage.WEATHER -> WeatherPage(
+                modifier = Modifier.padding(padding),
+                weather = state.weather,
+                loading = state.weatherLoading,
+                gpsOk = state.gpsHasFix,
+                onRefresh = { viewModel.refreshWeather(force = true) }
             )
             ToolPage.CHECKLIST -> ChecklistPage(
                 modifier = Modifier.padding(padding),
@@ -557,21 +555,15 @@ private fun ToolTile(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .background(color.copy(alpha = 0.15f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, null, tint = color, modifier = Modifier.size(28.dp))
-            }
+            IconBadge(icon, color, size = 52.dp, iconSize = 26.dp)
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
