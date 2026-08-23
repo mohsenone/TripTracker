@@ -52,6 +52,7 @@ fun PeaksTrackerTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = PeaksTypography,
+        shapes = PeakShapes,
         content = content
     )
 }

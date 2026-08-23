@@ -58,6 +58,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import com.peaks.tracker.ui.components.EmptyState
+import com.peaks.tracker.ui.components.IconBadge
+import com.peaks.tracker.ui.components.PeakTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,13 +116,9 @@ fun CommunityTrailsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(AppStrings.get(R.string.community_trails)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
+            PeakTopBar(
+                title = AppStrings.get(R.string.community_trails),
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = { viewModel.refresh() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = null)
@@ -133,13 +132,7 @@ fun CommunityTrailsScreen(
                             Icon(Icons.Filled.Login, contentDescription = null)
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                }
             )
         },
         snackbarHost = { SnackbarHost(snackbar) }
@@ -238,13 +231,11 @@ fun CommunityTrailsScreen(
                         CircularProgressIndicator(Modifier.align(Alignment.Center))
                     }
                     state.trails.isEmpty() -> {
-                        Text(
-                            AppStrings.get(R.string.community_empty),
-                            Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        EmptyState(
+                            icon = Icons.Filled.Terrain,
+                            title = AppStrings.get(R.string.community_empty),
+                            body = AppStrings.get(R.string.community_search_hint),
+                            modifier = Modifier.align(Alignment.Center)
                         )
                     }
                     else -> {
@@ -306,17 +297,28 @@ private fun TrailCard(trail: CommunityTrail, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(
-                trail.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(
+                    Icons.Filled.Terrain,
+                    MaterialTheme.colorScheme.primary,
+                    size = 40.dp,
+                    iconSize = 20.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    trail.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(

@@ -47,8 +47,8 @@ internal fun updateRemainingNavPolyline(
     val remainLine = Polyline().apply {
         setPoints(remainingPts)
         outlinePaint.apply {
-            color = AndroidColor.parseColor("#AB47BC")
-            strokeWidth = 14f
+            color = AndroidColor.parseColor(if (uiState.drivingMode) "#1A73E8" else "#AB47BC")
+            strokeWidth = if (uiState.drivingMode) 18f else 14f
             alpha = 240
         }
         title = NAV_REMAINING_TITLE
@@ -80,16 +80,16 @@ internal fun buildPeakMarkerIcon(
     val cx = w / 2f
 
     val fillColor = when (cat) {
-        com.peaks.tracker.data.model.PlaceCategory.WATERFALL -> "#0288D1"
-        com.peaks.tracker.data.model.PlaceCategory.LAKE -> "#00838F"
-        com.peaks.tracker.data.model.PlaceCategory.RECREATION -> "#2E7D32"
-        com.peaks.tracker.data.model.PlaceCategory.HISTORIC -> "#6A1B9A"
-        else -> "#E65100" // peak
+        com.peaks.tracker.data.model.PlaceCategory.WATERFALL -> "#1A7FA8"
+        com.peaks.tracker.data.model.PlaceCategory.LAKE -> "#1B7C86"
+        com.peaks.tracker.data.model.PlaceCategory.RECREATION -> "#1F6B4A"
+        com.peaks.tracker.data.model.PlaceCategory.HISTORIC -> "#6B3FA0"
+        else -> "#C25A12" // peak
     }
 
     // Soft shadow
-    paint.color = AndroidColor.argb(45, 0, 0, 0)
-    canvas.drawCircle(cx, 34f, 16f, paint)
+    paint.color = AndroidColor.argb(55, 0, 0, 0)
+    canvas.drawCircle(cx, 36f, 17f, paint)
 
     when (cat) {
         com.peaks.tracker.data.model.PlaceCategory.PEAK,
@@ -159,7 +159,7 @@ internal fun buildPeakMarkerIcon(
     // Compact label strip
     val labelY = 50f
     paint.style = Paint.Style.FILL
-    paint.color = AndroidColor.parseColor("#FFFAF5")
+    paint.color = AndroidColor.parseColor("#F7FAF7")
     val display = if (label.length > 10) label.take(9) + "…" else label
     paint.textSize = 11f
     paint.typeface = Typeface.DEFAULT_BOLD
@@ -238,6 +238,22 @@ internal class CompassMyLocationOverlay(
 ) : MyLocationNewOverlay(provider, mapView) {
     @Volatile
     private var compassAzimuth: Float? = null
+
+    /**
+     * osmdroid's default follow uses [IMapController.animateTo], which pans across
+     * the whole country (~10s) from the Tehran default. Snap instantly instead.
+     */
+    override fun setLocation(location: Location) {
+        val wasFollowing = mIsFollowing
+        if (wasFollowing) mIsFollowing = false
+        super.setLocation(location)
+        if (wasFollowing) {
+            mIsFollowing = true
+            val mv = mMapView ?: return
+            mv.controller.stopAnimation(false)
+            mv.controller.setCenter(GeoPoint(location.latitude, location.longitude))
+        }
+    }
 
     /** Degrees clockwise from north (same convention as [android.location.Location.getBearing]). */
     fun setCompassAzimuth(degrees: Float) {

@@ -699,4 +699,49 @@
     <string name="place_historic">Historic</string>
     <string name="widgets_hint">Compass is on by default — tap it to jump to your location. Altitude/speed are optional.</string>
 
+    <string name="drive_mode">Driving mode</string>
+    <string name="drive_mode_on">Driving mode: ON</string>
+    <string name="drive_mode_off">Driving mode: OFF</string>
+    <string name="drive_unit_kmh">km/h</string>
+    <string name="drive_straight">Continue straight</string>
+    <string name="drive_slight_left">Keep left</string>
+    <string name="drive_left">Turn left</string>
+    <string name="drive_sharp_left">Sharp left</string>
+    <string name="drive_uturn">Make a U-turn</string>
+    <string name="drive_slight_right">Keep right</string>
+    <string name="drive_right">Turn right</string>
+    <string name="drive_sharp_right">Sharp right</string>
+    <string name="drive_arrive">You have arrived</string>
+    <string name="drive_in_distance">in %1$s</string>
+    <string name="drive_off_route">Rerouting…</string>
+    <string name="drive_idle_hint">Driving — tap a place to navigate</string>
+
+    <string name="weather_title">Weather</string>
+    <string name="weather_refresh">Refresh</string>
+    <string name="weather_offline">Weather unavailable. Check the network and try again.</string>
+    <string name="weather_feels">Feels like %1$s°</string>
+    <string name="weather_wind">Wind</string>
+    <string name="weather_gust">Gusts</string>
+    <string name="weather_humidity">Humidity</string>
+    <string name="weather_pressure">Pressure</string>
+    <string name="weather_cloud">Cloud cover</string>
+    <string name="weather_precip">Precipitation</string>
+    <string name="wx_from">from %1$s</string>
+    <string name="wx_clear">Clear</string>
+    <string name="wx_mainly_clear">Mostly clear</string>
+    <string name="wx_partly_cloudy">Partly cloudy</string>
+    <string name="wx_overcast">Overcast</string>
+    <string name="wx_fog">Fog</string>
+    <string name="wx_drizzle">Drizzle</string>
+    <string name="wx_rain">Rain</string>
+    <string name="wx_snow">Snow</string>
+    <string name="wx_showers">Showers</string>
+    <string name="wx_thunder">Thunderstorm</string>
+    <string name="wx_unknown">Weather</string>
+    <string name="wx_wind_calm">Calm</string>
+    <string name="wx_wind_light">Light wind</string>
+    <string name="wx_wind_moderate">Moderate wind</string>
+    <string name="wx_wind_strong">Strong wind</string>
+    <string name="wx_wind_gale">Gale</string>
+
 </resources>

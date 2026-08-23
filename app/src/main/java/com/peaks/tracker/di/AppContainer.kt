@@ -6,6 +6,7 @@ import com.peaks.tracker.data.map.OfflineMapManager
 import com.peaks.tracker.data.network.NetworkMonitor
 import com.peaks.tracker.data.repository.CommunityRepository
 import com.peaks.tracker.data.repository.PeakRepository
+import com.peaks.tracker.data.repository.WeatherRepository
 import com.peaks.tracker.data.repository.TrackRepository
 import com.peaks.tracker.data.sensors.CompassSensor
 import com.peaks.tracker.data.util.PrefsManager
@@ -29,6 +30,7 @@ class AppContainer(context: Context) {
     val prefs: PrefsManager by lazy { PrefsManager(appContext) }
     val trackRepository: TrackRepository by lazy { TrackRepository(appContext, coroutineScope) }
     val peakRepository: PeakRepository by lazy { PeakRepository(appContext) }
+    val weatherRepository: WeatherRepository by lazy { WeatherRepository() }
     val communityRepository: CommunityRepository by lazy {
         CommunityRepository(appContext, prefs)
     }

@@ -111,7 +111,9 @@ data class ToolsUiState(
     val sessionDistanceKm: Double = 0.0,
     val sessionCalories: Double = 0.0,
     /** Strobe half-period ms (phase 2 flashlight control). */
-    val strobeHalfMs: Long = 50L
+    val strobeHalfMs: Long = 50L,
+    val weather: com.peaks.tracker.data.model.WeatherSnapshot? = null,
+    val weatherLoading: Boolean = false
 )
 
 class ToolsViewModel(application: Application) : AndroidViewModel(application) {
@@ -131,6 +133,8 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
     private var lastTripLon: Double? = null
     private var stepBase: Long? = null
     private var magnetBaselineSet = false
+    private var weatherJob: Job? = null
+    private val weatherRepository = container.weatherRepository
 
     init {
         _uiState.update {
@@ -215,7 +219,23 @@ class ToolsViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 refreshSunTimes()
+                if (status.hasFix) refreshWeather(status.lat, status.lon, force = false)
             }
+        }
+    }
+
+    fun refreshWeather(lat: Double = _uiState.value.userLat, lon: Double = _uiState.value.userLon, force: Boolean = true) {
+        if (weatherJob?.isActive == true) return
+        val prev = _uiState.value.weather
+        if (!force && prev != null) {
+            val age = System.currentTimeMillis() - prev.fetchedAtMs
+            val moved = GeoUtils.haversineMeters(prev.lat, prev.lon, lat, lon)
+            if (age < 8 * 60_000L && moved < 2_500) return
+        }
+        weatherJob = viewModelScope.launch {
+            _uiState.update { it.copy(weatherLoading = true) }
+            val snap = weatherRepository.fetch(lat, lon, force)
+            _uiState.update { it.copy(weather = snap, weatherLoading = false) }
         }
     }
 

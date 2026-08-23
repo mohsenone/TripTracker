@@ -228,6 +228,42 @@ object ApiClients {
         retrofit("https://api.open-elevation.com/").create(ElevationApi::class.java)
     }
 
+    val openMeteoApi: OpenMeteoApi by lazy {
+        retrofit("https://api.open-meteo.com/").create(OpenMeteoApi::class.java)
+    }
+
     fun encodeLocations(points: List<Pair<Double, Double>>): String =
         points.joinToString("|") { "${it.first},${it.second}" }
+}
+
+data class OpenMeteoResponse(
+    val current: OpenMeteoCurrent?
+)
+
+data class OpenMeteoCurrent(
+    @SerializedName("temperature_2m") val temperature2m: Double?,
+    @SerializedName("apparent_temperature") val apparentTemperature: Double?,
+    @SerializedName("relative_humidity_2m") val humidity: Int?,
+    @SerializedName("weather_code") val weatherCode: Int?,
+    @SerializedName("wind_speed_10m") val windSpeed10m: Double?,
+    @SerializedName("wind_direction_10m") val windDirection10m: Int?,
+    @SerializedName("wind_gusts_10m") val windGusts10m: Double?,
+    @SerializedName("precipitation") val precipitation: Double?,
+    @SerializedName("cloud_cover") val cloudCover: Int?,
+    @SerializedName("surface_pressure") val surfacePressure: Double?,
+    @SerializedName("is_day") val isDay: Int?
+)
+
+interface OpenMeteoApi {
+    @GET("v1/forecast")
+    suspend fun current(
+        @Query("latitude") lat: Double,
+        @Query("longitude") lon: Double,
+        @Query("current") current: String =
+            "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code," +
+                "wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation," +
+                "cloud_cover,surface_pressure,is_day",
+        @Query("wind_speed_unit") windUnit: String = "kmh",
+        @Query("timezone") tz: String = "auto"
+    ): OpenMeteoResponse
 }

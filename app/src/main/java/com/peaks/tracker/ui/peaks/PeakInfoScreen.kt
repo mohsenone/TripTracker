@@ -7,12 +7,16 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.peaks.tracker.ui.components.IconBadge
+import com.peaks.tracker.ui.components.PeakTopBar
+import com.peaks.tracker.ui.components.StatPill
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,13 +43,9 @@ fun PeakInfoScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(peak.name ?: AppStrings.get(R.string.t_d00f4d516d76)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, AppStrings.get(R.string.t_a7976da7948a))
-                    }
-                },
+            PeakTopBar(
+                title = peak.name ?: AppStrings.get(R.string.t_d00f4d516d76),
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = {
                         val text = buildString {
@@ -62,14 +62,9 @@ fun PeakInfoScreen(
                         }
                         context.startActivity(Intent.createChooser(intent, AppStrings.get(R.string.t_f8ba42393708)))
                     }) {
-                        Icon(Icons.Filled.Share, AppStrings.get(R.string.t_2b0e75609877), tint = MaterialTheme.colorScheme.onPrimary)
+                        Icon(Icons.Filled.Share, AppStrings.get(R.string.t_2b0e75609877))
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                }
             )
         }
     ) { padding ->
@@ -82,17 +77,18 @@ fun PeakInfoScreen(
         ) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                shape = RoundedCornerShape(24.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
+                    IconBadge(
                         Icons.Filled.Terrain,
-                        null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        MaterialTheme.colorScheme.onPrimaryContainer,
+                        size = 72.dp,
+                        iconSize = 36.dp
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
@@ -101,30 +97,28 @@ fun PeakInfoScreen(
                         fontWeight = FontWeight.Bold
                     )
                     if (peak.elevation != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = AppStrings.get(
-                                R.string.fmt_elev_m_asl,
-                                peak.elevation.toInt()
-                            ),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            AppStrings.get(
-                                R.string.fmt_feet,
-                                GeoUtils.metersToFeet(peak.elevation).toInt()
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatPill(
+                                label = "ASL",
+                                value = "${peak.elevation.toInt()} m"
+                            )
+                            StatPill(
+                                label = "ft",
+                                value = "${GeoUtils.metersToFeet(peak.elevation).toInt()}"
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         AppStrings.get(R.string.t_5615a8ac034e),
@@ -155,7 +149,11 @@ fun PeakInfoScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         AppStrings.get(R.string.t_48d49fa9d148),
@@ -256,7 +254,8 @@ fun PeakInfoScreen(
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(mapsUrl)))
                     } catch (_: Exception) { }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Icon(Icons.Filled.Navigation, null)
                 Spacer(Modifier.width(8.dp))

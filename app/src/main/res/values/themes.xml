@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.PeaksTracker" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">@color/peaks_splash</item>
+        <item name="colorPrimary">#1F6B4A</item>
+        <item name="colorPrimaryDark">#0F3D2C</item>
+        <item name="colorAccent">#D4893A</item>
     </style>
 </resources>

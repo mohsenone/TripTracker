@@ -90,6 +90,26 @@ class PrefsManager(context: Context) {
         get() = prefs.getString(KEY_W_CORNER, "bottom_end") ?: "bottom_end"
         set(value) = prefs.edit().putString(KEY_W_CORNER, value).apply()
 
+    val hasLastMapLocation: Boolean
+        get() = prefs.contains(KEY_LAST_LAT) && prefs.contains(KEY_LAST_LON)
+
+    val lastMapLat: Double
+        get() = Double.fromBits(
+            prefs.getLong(KEY_LAST_LAT, DEFAULT_MAP_LAT.toRawBits())
+        )
+
+    val lastMapLon: Double
+        get() = Double.fromBits(
+            prefs.getLong(KEY_LAST_LON, DEFAULT_MAP_LON.toRawBits())
+        )
+
+    fun saveLastMapLocation(lat: Double, lon: Double) {
+        prefs.edit()
+            .putLong(KEY_LAST_LAT, lat.toRawBits())
+            .putLong(KEY_LAST_LON, lon.toRawBits())
+            .apply()
+    }
+
     var emergencyPhone: String
         get() = prefs.getString(KEY_SOS_PHONE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SOS_PHONE, value.trim()).apply()
@@ -106,6 +126,10 @@ class PrefsManager(context: Context) {
     var terrain3dEnabled: Boolean
         get() = prefs.getBoolean(KEY_TERRAIN_3D, true)
         set(value) = prefs.edit().putBoolean(KEY_TERRAIN_3D, value).apply()
+
+    var drivingMode: Boolean
+        get() = prefs.getBoolean(KEY_DRIVING_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_DRIVING_MODE, value).apply()
 
     /**
      * Prefer a real .mbtiles archive over online tile sources when available.
@@ -261,6 +285,7 @@ class PrefsManager(context: Context) {
         private const val KEY_SOS_MSG = "sos_msg"
         private const val KEY_WALK_SPEED = "walk_speed"
         private const val KEY_TERRAIN_3D = "terrain_3d"
+        private const val KEY_DRIVING_MODE = "driving_mode"
         private const val KEY_PREFER_MBTILES = "prefer_offline_mbtiles"
         private const val KEY_MAP_STYLE = "map_style_name"
         private const val KEY_COMMUNITY_TOKEN = "community_auth_token"
@@ -270,6 +295,10 @@ class PrefsManager(context: Context) {
         private const val KEY_COMMUNITY_ON_MAP = "community_on_map"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_CHECKLIST = "trip_checklist"
+        private const val KEY_LAST_LAT = "last_map_lat"
+        private const val KEY_LAST_LON = "last_map_lon"
+        private const val DEFAULT_MAP_LAT = 35.7219
+        private const val DEFAULT_MAP_LON = 51.3347
         private const val SEP = "|||"
         private const val MAX_HISTORY = 12
         /** Must match MapTileSources.OPEN_TOPO_MAP.name() */
