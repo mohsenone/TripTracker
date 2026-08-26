@@ -14,9 +14,7 @@ import androidx.navigation.navArgument
 import com.google.gson.Gson
 import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.util.AppLanguage
-import com.peaks.tracker.ui.map.MapScreen
 import com.peaks.tracker.ui.map.MapViewModel
-import com.peaks.tracker.ui.map.Terrain3DScreen
 import com.peaks.tracker.ui.peaks.PeakInfoScreen
 import com.peaks.tracker.ui.theme.ColorPalette
 import com.peaks.tracker.ui.theme.ThemeMode
@@ -25,6 +23,9 @@ import com.peaks.tracker.ui.tools.ToolsScreen
 import com.peaks.tracker.ui.community.CommunityTrailsScreen
 import com.peaks.tracker.ui.tracking.TrackingListScreen
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import com.peaks.tracker.ui.map.MapLibreMapScreen
+import com.peaks.tracker.ui.map.MapViewMode
 
 object Routes {
     const val MAP = "map"
@@ -97,7 +98,21 @@ fun PeaksNavHost(
                 .getStateFlow(Routes.KEY_APPLY_TRACK_ID, null as String?)
                 .collectAsStateWithLifecycle()
 
-            MapScreen(
+            // Same MapViewModel instance is the single source of recording truth.
+            val mapViewModel: MapViewModel = viewModel()
+
+            // Apply a saved track chosen from the tracks list (single-writer rule:
+            // only the FGS records; this just loads it for display + nav).
+            LaunchedEffect(applyTrackId) {
+                if (applyTrackId != null) {
+                    mapViewModel.applySavedTrackById(applyTrackId!!)
+                    backStackEntry.savedStateHandle.remove<String>(Routes.KEY_APPLY_TRACK_ID)
+                }
+            }
+
+            MapLibreMapScreen(
+                mapViewModel = mapViewModel,
+                onBack = null,
                 onNavigateToPeakInfo = { peak ->
                     navController.navigate(Routes.peakInfo(peak))
                 },
@@ -117,17 +132,6 @@ fun PeaksNavHost(
                     navController.navigate(Routes.terrain3d(lat, lon)) {
                         launchSingleTop = true
                     }
-                },
-                themeMode = themeMode,
-                onCycleTheme = onCycleTheme,
-                widgetMyLocation = widgetMyLocation,
-                widgetCompass = widgetCompass,
-                widgetAltitude = widgetAltitude,
-                widgetSpeed = widgetSpeed,
-                widgetCorner = widgetCorner,
-                pendingApplyTrackId = applyTrackId,
-                onPendingApplyTrackConsumed = {
-                    backStackEntry.savedStateHandle.remove<String>(Routes.KEY_APPLY_TRACK_ID)
                 }
             )
         }
@@ -171,9 +175,9 @@ fun PeaksNavHost(
             // Same MapViewModel instance as the 2D map: recording has ONE writer
             // (single-writer rule — the FGS only keeps the location stream alive).
             val mapViewModel: MapViewModel = viewModel(navController.getBackStackEntry(Routes.MAP))
-            Terrain3DScreen(
-                lat = lat,
-                lon = lon,
+            MapLibreMapScreen(
+                mapViewModel = mapViewModel,
+                initialMode = MapViewMode.ORBIT_3D,
                 onBack = { navController.popBackStack() },
                 onNavigateToTracks = {
                     navController.navigate(Routes.TRACKS) { launchSingleTop = true }
@@ -182,8 +186,7 @@ fun PeaksNavHost(
                     navController.navigate(Routes.COMMUNITY) { launchSingleTop = true }
                 },
                 onNavigateToTools = { goTools(ToolPage.HUB) },
-                onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) },
-                mapViewModel = mapViewModel
+                onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) }
             )
         }
 
