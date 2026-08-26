@@ -1,10 +1,14 @@
 """Pytest configuration and fixtures for PeaksTracker Community API tests."""
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 from httpx import AsyncClient, ASGITransport
+
+# Ensure server/ is on sys.path so `from app...` works when pytest runs from tests/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # Set test environment before importing app
 os.environ["PEAKS_DATA_DIR"] = tempfile.mkdtemp(prefix="peaks_test_")
@@ -74,6 +78,9 @@ def admin_headers():
 async def _reset_db():
     """Ensure schema exists and clear all tables before each test."""
     from app.db import get_db, init_db
+    from app.ratelimit import reset_all_limiters
+    # Reset rate limiters so tests don't interfere with each other
+    reset_all_limiters()
     with get_db() as conn:
         # The ASGI test transport does not run FastAPI startup events, so the
         # schema must be created here or every query fails with "no such table".

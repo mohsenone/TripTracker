@@ -29,6 +29,58 @@ MAX_NEAR_RADIUS_M = 500_000
 MAX_LIST = 100
 MAP_GEOMETRY_MAX_POINTS = 80
 
+# Rate limiting
+# Auth (login/register): per user+IP and per IP
+RATE_AUTH_USER_IP_PER_MIN = int(os.environ.get("PEAKS_RATE_AUTH_USER_IP_PER_MIN", "10"))
+RATE_AUTH_IP_PER_MIN = int(os.environ.get("PEAKS_RATE_AUTH_IP_PER_MIN", "50"))
+# Trail creation: per user
+RATE_TRAIL_CREATE_USER_PER_MIN = int(os.environ.get("PEAKS_RATE_TRAIL_CREATE_USER_PER_MIN", "20"))
+# Photo upload: per user per trail and per user total
+MAX_PHOTOS_PER_TRAIL = int(os.environ.get("PEAKS_MAX_PHOTOS_PER_TRAIL", "20"))
+MAX_PHOTOS_PER_USER = int(os.environ.get("PEAKS_MAX_PHOTOS_PER_USER", "100"))
+# Public host allowlist for absolute URLs (prevents host-header poisoning).
+PEAKS_PUBLIC_HOST = os.environ.get("PEAKS_PUBLIC_HOST", "").strip()
+ALLOWED_HOST_SUFFIXES = tuple(
+    s.strip()
+    for s in os.environ.get(
+        "PEAKS_ALLOWED_HOST_SUFFIXES", "peaks.doona.online,.doona.online"
+    ).split(",")
+    if s.strip()
+)
+
+
+def allowed_host(requested: str, fallback: str) -> str:
+    """Return a host that is safe to embed in absolute URLs.
+
+    Only loopback/private hosts and hosts matching the allowlist survive;
+    anything else (spoofed X-Forwarded-Host / Host) falls back to the env
+    public host or the client address instead of being echoed.
+    """
+    h = (requested or "").strip()
+    # tolerate scheme/prefixed values
+    h = h.split("/")[-1].strip()
+    if not h:
+        return fallback or "localhost"
+    if h.startswith("[") and "]" in h:  # ipv6 literal [::1]
+        h = h[h.index("[") + 1 : h.index("]")]
+    elif ":" in h:
+        h = h.rsplit(":", 1)[0]
+    low = h.lower()
+    if low in ("localhost", "localtest.me") or low.startswith(("127.", "10.", "192.168.")):
+        return h
+    if low.startswith("172."):
+        try:
+            second = int(low.split(".")[1])
+            if 16 <= second <= 31:
+                return h
+        except (IndexError, ValueError):
+            pass
+    if PEAKS_PUBLIC_HOST and low == PEAKS_PUBLIC_HOST.lower():
+        return PEAKS_PUBLIC_HOST
+    if any(low == s.lower() or low.endswith("." + s.lower()) for s in ALLOWED_HOST_SUFFIXES):
+        return h
+    return PEAKS_PUBLIC_HOST or fallback or "localhost"
+
 # Admin moderation token (header X-Admin-Token). Empty = admin routes disabled.
 ADMIN_TOKEN = os.environ.get("PEAKS_ADMIN_TOKEN", "").strip()
 
