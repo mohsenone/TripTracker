@@ -43,6 +43,11 @@ class TrackRepository(
             replay = 1
         )
 
+    /**
+     * Persist the in-progress recording. MapViewModel is the sole waypoint writer
+     * (throttled ~5s); FGS notification Stop only completes/clears, it does not
+     * append during recording.
+     */
     suspend fun saveActiveTrack(track: Track?) {
         if (track == null) {
             dao.clearActiveFlag()

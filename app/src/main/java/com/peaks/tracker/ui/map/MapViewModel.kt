@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.peaks.tracker.PeaksApplication
+import com.peaks.tracker.data.location.NavNearest
 import com.peaks.tracker.data.location.TrackingLocationService
 import com.peaks.tracker.data.model.GeoPoint2
 import com.peaks.tracker.data.model.Peak
@@ -179,14 +180,21 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private var lastDriveRecalcMs: Long = 0L
     private var driveRecalcJob: Job? = null
     private var weatherJob: Job? = null
+    /** Previous nearest-vertex index for [computeNavMetrics] windowed search. */
+    private var lastNavHintIndex: Int = 0
+    private var lastNavTrack: Track? = null
+    private var lastNavPrefix: DoubleArray? = null
 
     init {
         viewModelScope.launch {
-            val activeTrack = trackRepository.getActiveTrack()
+            // Prefer the live holder (config-change: last ~5s may not be in Room yet).
+            val activeTrack = container.liveActiveTrack.value
+                ?: trackRepository.getActiveTrack()
             if (activeTrack != null) {
                 _uiState.update {
                     it.copy(isTracking = true, currentTrack = activeTrack)
                 }
+                publishLiveActive(activeTrack)
                 // Resume FGS if a recording was mid-flight when the process died.
                 TrackingLocationService.start(getApplication())
             }
@@ -208,6 +216,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.trackingStopped.collect {
                 // Notification "Stop" already finalized the track in DB.
+                publishLiveActive(null)
                 _uiState.update {
                     it.copy(
                         isTracking = false,
@@ -489,37 +498,48 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private fun computeNavMetrics(lat: Double, lon: Double, track: Track): NavMetrics {
         val wps = track.waypoints
         if (wps.isEmpty()) {
+            lastNavHintIndex = 0
+            lastNavTrack = track
+            lastNavPrefix = null
             return NavMetrics(0.0, 0.0, 0, 0.0)
         }
-        var nearest = 0
-        var nearestD = Double.MAX_VALUE
-        for (i in wps.indices) {
-            val d = GeoUtils.haversineMeters(lat, lon, wps[i].lat, wps[i].lon)
-            if (d < nearestD) {
-                nearestD = d
-                nearest = i
-            }
+        if (lastNavTrack !== track) {
+            lastNavHintIndex = 0
+            lastNavPrefix = null
+            lastNavTrack = track
         }
-        // Remaining distance along polyline from nearest point to end
-        var remaining = 0.0
-        if (nearest < wps.lastIndex) {
-            remaining += GeoUtils.haversineMeters(
-                lat, lon, wps[nearest].lat, wps[nearest].lon
-            )
-            for (i in (nearest + 1) until wps.size) {
-                remaining += GeoUtils.haversineMeters(
-                    wps[i - 1].lat, wps[i - 1].lon,
-                    wps[i].lat, wps[i].lon
-                )
-            }
-        } else {
-            remaining = GeoUtils.haversineMeters(
-                lat, lon, wps.last().lat, wps.last().lon
-            )
-        }
+        val hit = NavNearest.nearest(lat, lon, wps, hintIndex = lastNavHintIndex)
+        lastNavHintIndex = hit.index
+        val nearest = hit.index
+        val nearestD = hit.distM
+        val remaining = remainingFromNearest(track, nearest, nearestD)
         val end = wps.last()
         val bearingEnd = GeoUtils.bearingDegrees(lat, lon, end.lat, end.lon)
         return NavMetrics(remaining, bearingEnd, nearest, nearestD)
+    }
+
+    /** Along-track remaining = user→nearest + prefix[end]−prefix[nearest]. */
+    private fun remainingFromNearest(track: Track, nearest: Int, nearestD: Double): Double {
+        val wps = track.waypoints
+        if (nearest >= wps.lastIndex) return nearestD
+        val prefix = prefixDistances(track)
+        return nearestD + (prefix[wps.lastIndex] - prefix[nearest])
+    }
+
+    private fun prefixDistances(track: Track): DoubleArray {
+        lastNavPrefix?.let { cached ->
+            if (lastNavTrack === track) return cached
+        }
+        val wps = track.waypoints
+        val p = DoubleArray(wps.size)
+        for (i in 1 until wps.size) {
+            p[i] = p[i - 1] + GeoUtils.haversineMeters(
+                wps[i - 1].lat, wps[i - 1].lon, wps[i].lat, wps[i].lon
+            )
+        }
+        lastNavPrefix = p
+        lastNavTrack = track
+        return p
     }
 
     fun setDrivingMode(on: Boolean) {
@@ -1167,6 +1187,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 } ?: s.targetPeak
             )
         }
+        publishLiveActive(track)
         viewModelScope.launch {
             trackRepository.saveActiveTrack(track)
         }
@@ -1189,6 +1210,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
         )
         _uiState.update { it.copy(currentTrack = updated) }
+        // Publish every append so FGS Stop sees the last ~5s not yet in Room.
+        publishLiveActive(updated)
         val now = System.currentTimeMillis()
         if (now - lastActiveSaveMs > 5000) {
             lastActiveSaveMs = now
@@ -1208,6 +1231,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 ?: track.name.takeIf { it.isNotBlank() }
                 ?: fallbackName
         )
+        publishLiveActive(null)
         viewModelScope.launch {
             trackRepository.saveTrack(completed)
         }
@@ -1227,8 +1251,11 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         TrackingLocationService.stop(getApplication())
     }
 
+    private fun publishLiveActive(track: Track?) {
+        container.liveActiveTrack.value = track
+    }
+
     override fun onCleared() {
-        super.onCleared()
         searchJob?.cancel()
         routeJob?.cancel()
         communityJob?.cancel()
@@ -1236,10 +1263,14 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         gpsJob?.cancel()
         val track = _uiState.value.currentTrack
         if (track != null) {
+            // Keep the live holder populated so notification Stop still has the
+            // last ~5s if the ViewModel dies while FGS continues (config change).
+            publishLiveActive(track)
             viewModelScope.launch {
                 trackRepository.saveActiveTrack(track)
             }
             // Keep FGS running if recording continues after ViewModel clear (config change).
         }
+        super.onCleared()
     }
 }

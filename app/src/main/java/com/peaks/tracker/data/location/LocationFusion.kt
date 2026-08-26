@@ -1,5 +1,8 @@
 package com.peaks.tracker.data.location
 
+import com.peaks.tracker.data.model.Track
+import com.peaks.tracker.data.model.Waypoint
+import com.peaks.tracker.data.util.GeoUtils
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -189,4 +192,140 @@ data class FixSample(
         if (timeMs > 0L && nowMs - timeMs > maxAgeMs) return false
         return true
     }
+}
+
+/**
+ * Bounded nearest-vertex search for navigation polylines.
+ *
+ * A full scan every GPS tick is O(N) → O(N²) over a trip. This searches a dense
+ * window around [hintIndex] (previous nearest — local / monotonic-ish) plus a
+ * coarse stride over the whole polyline with a dense refine around that winner
+ * (catches skips and newly applied routes). Short polylines scan every vertex.
+ */
+object NavNearest {
+    const val WINDOW = 400
+    const val STRIDE = 20
+
+    data class Hit(
+        val index: Int,
+        val distM: Double,
+        val pointsTouched: Int
+    )
+
+    fun nearest(
+        lat: Double,
+        lon: Double,
+        wps: List<Waypoint>,
+        hintIndex: Int = 0,
+        window: Int = WINDOW,
+        stride: Int = STRIDE,
+        distance: (Double, Double, Double, Double) -> Double = GeoUtils::haversineMeters
+    ): Hit {
+        val n = wps.size
+        if (n == 0) return Hit(0, 0.0, 0)
+        if (n == 1) {
+            return Hit(0, distance(lat, lon, wps[0].lat, wps[0].lon), 1)
+        }
+
+        var bestI = 0
+        var bestD = Double.MAX_VALUE
+        var touched = 0
+        fun consider(i: Int) {
+            val d = distance(lat, lon, wps[i].lat, wps[i].lon)
+            touched++
+            if (d < bestD) {
+                bestD = d
+                bestI = i
+            }
+        }
+
+        if (n <= window * 2 + 1) {
+            for (i in 0 until n) consider(i)
+            return Hit(bestI, bestD, touched)
+        }
+
+        val hint = hintIndex.coerceIn(0, n - 1)
+        val hintLo = (hint - window).coerceAtLeast(0)
+        val hintHi = (hint + window).coerceAtMost(n - 1)
+        for (i in hintLo..hintHi) consider(i)
+
+        val step = stride.coerceAtLeast(1)
+        var coarseI = hint
+        var coarseD = bestD
+        fun considerCoarse(i: Int) {
+            if (i in hintLo..hintHi) return
+            val d = distance(lat, lon, wps[i].lat, wps[i].lon)
+            touched++
+            if (d < coarseD) {
+                coarseD = d
+                coarseI = i
+            }
+            if (d < bestD) {
+                bestD = d
+                bestI = i
+            }
+        }
+        for (i in 0 until n step step) considerCoarse(i)
+        considerCoarse(n - 1)
+
+        if (coarseI !in hintLo..hintHi) {
+            val lo = (coarseI - window).coerceAtLeast(0)
+            val hi = (coarseI + window).coerceAtMost(n - 1)
+            for (i in lo..hi) {
+                if (i in hintLo..hintHi) continue
+                consider(i)
+            }
+        }
+        return Hit(bestI, bestD, touched)
+    }
+
+    /** Naive full scan — test oracle for [nearest]. */
+    fun nearestNaive(
+        lat: Double,
+        lon: Double,
+        wps: List<Waypoint>,
+        distance: (Double, Double, Double, Double) -> Double = GeoUtils::haversineMeters
+    ): Hit {
+        if (wps.isEmpty()) return Hit(0, 0.0, 0)
+        var bestI = 0
+        var bestD = Double.MAX_VALUE
+        for (i in wps.indices) {
+            val d = distance(lat, lon, wps[i].lat, wps[i].lon)
+            if (d < bestD) {
+                bestD = d
+                bestI = i
+            }
+        }
+        return Hit(bestI, bestD, wps.size)
+    }
+}
+
+/**
+ * Notification-Stop snapshot choice. MapViewModel is the single waypoint writer
+ * and publishes the live track on every append; Room is throttled to ~5s.
+ */
+fun selectTrackToFinalize(liveActive: Track?, roomActive: Track?): Track? =
+    liveActive ?: roomActive
+
+/** Append a last GPS fix only when its timestamp is strictly newer than the last waypoint. */
+fun appendNewerFix(
+    track: Track,
+    lat: Double,
+    lon: Double,
+    elevation: Double,
+    source: String,
+    timeMs: Long
+): Track {
+    if (timeMs <= 0L) return track
+    val lastWpTime = track.waypoints.lastOrNull()?.timestamp ?: 0L
+    if (timeMs <= lastWpTime) return track
+    return track.copy(
+        waypoints = track.waypoints + Waypoint(
+            lat = lat,
+            lon = lon,
+            elevation = elevation,
+            source = source,
+            timestamp = timeMs
+        )
+    )
 }

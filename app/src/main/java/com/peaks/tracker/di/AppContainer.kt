@@ -8,12 +8,14 @@ import com.peaks.tracker.data.repository.CommunityRepository
 import com.peaks.tracker.data.repository.PeakRepository
 import com.peaks.tracker.data.repository.WeatherRepository
 import com.peaks.tracker.data.repository.TrackRepository
+import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.sensors.CompassSensor
 import com.peaks.tracker.data.util.PrefsManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.osmdroid.views.MapView
@@ -40,6 +42,14 @@ class AppContainer(context: Context) {
         OfflineMapManager(appContext, networkMonitor, coroutineScope)
     }
     val compassSensor: CompassSensor by lazy { CompassSensor(appContext) }
+
+    /**
+     * Freshest in-memory active recording. [com.peaks.tracker.ui.map.MapViewModel]
+     * is the only waypoint writer and publishes here on every append; Room is
+     * throttled to ~5s so notification-shade Stop must read this first.
+     * Empty after process death — the FGS falls back to Room.
+     */
+    val liveActiveTrack = MutableStateFlow<Track?>(null)
 
     /**
      * Emitted when the tracking FGS notification "Stop" finalizes a recording

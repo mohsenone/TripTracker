@@ -14,7 +14,6 @@ import androidx.core.app.NotificationCompat
 import com.peaks.tracker.MainActivity
 import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.R
-import com.peaks.tracker.data.model.Waypoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,10 +30,12 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * Keeps the process eligible for continuous multi-provider location under Doze / OEM limits.
  * Uses the shared [LocationService] from [AppContainer] (same stack as the map).
- * Waypoint appends still flow through [com.peaks.tracker.ui.map.MapViewModel];
- * this service's job is process priority + user-visible recording state.
- * Notification "Stop" finalizes the active track in the DB so recording truly ends
- * even if the map ViewModel is not alive.
+ * Waypoint appends still flow through [com.peaks.tracker.ui.map.MapViewModel]
+ * (the single writer). This service must not append to the active track while
+ * recording — it only holds the location stream and finalizes on notification Stop.
+ * Stop prefers [com.peaks.tracker.di.AppContainer.liveActiveTrack] (in-memory,
+ * every GPS append) over Room (throttled ~5s), then falls back to Room if the
+ * holder is empty (process death / ViewModel never published).
  */
 class TrackingLocationService : Service() {
 
@@ -88,47 +89,48 @@ class TrackingLocationService : Service() {
 
     /**
      * Complete + clear active track so "Stop" in the shade really ends recording.
-     * Also adds a final waypoint from the latest location if available to avoid losing
-     * the last few seconds of GPS data that might only be in memory.
+     * Reads the ViewModel's live snapshot first (covers the unsaved ~5s window),
+     * then Room. Optionally appends a last GPS fix onto that snapshot.
      */
     private suspend fun finalizeActiveTrackFromNotification() {
         try {
             val container = PeaksApplication.from(this).container
             val repo = container.trackRepository
             val locService = container.locationService
-            val active = repo.getActiveTrack()
+            val active = selectTrackToFinalize(
+                liveActive = container.liveActiveTrack.value,
+                roomActive = repo.getActiveTrack()
+            )
             if (active != null) {
-                // Optionally add a fresh waypoint from the latest location. A missing
-                // last-known fix (or no permission) must NOT abort finalization — the
-                // track still needs to be completed and cleared.
+                // Last-known fix must NOT abort finalization if missing.
                 val lastLoc = locService.getLastStatus()
-                if (lastLoc != null && lastLoc.hasFix) {
-                    val lastWpTime = active.waypoints.lastOrNull()?.timestamp ?: 0L
-                    if (lastLoc.timeMs > lastWpTime) {
-                        val wp = Waypoint(
-                            lat = lastLoc.lat,
-                            lon = lastLoc.lon,
-                            elevation = lastLoc.altitude ?: 0.0,
-                            source = lastLoc.provider,
-                            timestamp = lastLoc.timeMs
-                        )
-                        val updated = active.copy(waypoints = active.waypoints + wp)
-                        repo.saveActiveTrack(updated) // update in-memory active track
-                    }
+                val withLastFix = if (lastLoc != null && lastLoc.hasFix) {
+                    appendNewerFix(
+                        track = active,
+                        lat = lastLoc.lat,
+                        lon = lastLoc.lon,
+                        elevation = lastLoc.altitude,
+                        source = lastLoc.provider,
+                        timeMs = lastLoc.timeMs
+                    )
+                } else {
+                    active
                 }
                 val fallbackName =
-                    "Track ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(active.startTime))}"
-                val completed = active.copy(
+                    "Track ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(withLastFix.startTime))}"
+                val completed = withLastFix.copy(
                     endTime = System.currentTimeMillis(),
-                    name = active.peakName?.takeIf { it.isNotBlank() }
-                        ?: active.name.takeIf { it.isNotBlank() }
+                    name = withLastFix.peakName?.takeIf { it.isNotBlank() }
+                        ?: withLastFix.name.takeIf { it.isNotBlank() }
                         ?: fallbackName
                 )
                 repo.saveTrack(completed)
                 repo.saveActiveTrack(null)
+                container.liveActiveTrack.value = null
                 Log.i(TAG, "notification stop finalized track ${completed.id}")
             } else {
                 repo.saveActiveTrack(null)
+                container.liveActiveTrack.value = null
             }
             container.notifyTrackingStopped()
         } catch (e: Exception) {
