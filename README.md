@@ -5,7 +5,7 @@ Android hiking / peak-tracking app: OpenStreetMap (osmdroid), live peak search, 
 | | |
 |---|---|
 | **Package** | `com.peaks.tracker` |
-| **Version** | 2.9.24+ (see `app/build.gradle.kts`) |
+| **Version** | 2.17.0 (versionCode 61; see `app/build.gradle.kts`) |
 | **Stack** | Kotlin · Jetpack Compose · Material 3 · osmdroid 6.1.18 · Retrofit |
 | **minSdk / targetSdk** | 26 / 34 |
 
