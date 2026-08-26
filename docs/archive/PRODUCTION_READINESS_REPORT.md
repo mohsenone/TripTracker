@@ -1,5 +1,10 @@
 # PeaksTracker — Production Readiness Report
 
+> ⚠️ **ARCHIVED / STALE.** This report reflects v2.1.0 (2026-07-21) and predates the
+> current release (2.17.0). It does **not** reflect the Room track DB, the MapLibre
+> GL 3D terrain engine, or the offline tile/DEM proxy at `peaks.doona.online`.
+> Treat it as historical only. For current reality see **README.md**.
+
 **Version:** 2.1.0 (versionCode 3)  
 **Package:** `com.peaks.tracker`  
 **Stack:** Kotlin 1.9.23 · Jetpack Compose · Material 3 · osmdroid 6.1.18 · Retrofit 2.9 · AGP 8.5.0 · Gradle 8.7  

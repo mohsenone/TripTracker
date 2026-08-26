@@ -27,6 +27,8 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.tan
+import kotlin.sequences.Sequence
+import kotlin.sequences.sequence
 
 /**
  * Parallel, resumable offline tile crawler.
@@ -85,8 +87,11 @@ class ResumableTileDownloader(
         }
 
         try {
-            val tilesByZoom = enumerateTiles(box, zoomMin, zoomMax)
-            val total = tilesByZoom.values.sumOf { it.size }
+            // Total is computed allocation-free and stays consistent with
+            // enumerateTiles/countTiles (incl. antimeridian wrap). Tiles are
+            // streamed per-zoom below so we never materialise every index for all
+            // zooms at once — that was the OOM risk on-device (millions of Longs).
+            val total = countTiles(box, zoomMin, zoomMax).toInt()
             if (total == 0) {
                 return@withContext Result.Success(0, 0, 0, 0, 0L, sources.firstOrNull()?.name() ?: "")
             }
@@ -121,137 +126,124 @@ class ResumableTileDownloader(
             // Canonical cache key = first source (must match MapStyleHelper basemap name).
             val cacheSource = sources.first()
             val legacySources = MapTileSources.LEGACY_CACHE_SOURCES
-            val missingByZoom = linkedMapOf<Int, List<Long>>()
-            var preSkipped = 0
-            for ((z, indices) in tilesByZoom) {
-                coroutineContext.ensureActive()
-                val missing = ArrayList<Long>(indices.size)
-                for (idx in indices) {
-                    // Accept primary cache + legacy names from older app versions (Esri / OTM).
-                    val already = writer.exists(cacheSource, idx) ||
-                        legacySources.any { writer.exists(it, idx) }
-                    if (already) preSkipped++ else missing += idx
-                }
-                if (missing.isNotEmpty()) missingByZoom[z] = missing
-            }
-            skippedCounter.set(preSkipped)
-            doneCounter.set(preSkipped)
-            onProgress(
-                Progress(
-                    done = preSkipped,
-                    total = total,
-                    skipped = preSkipped,
-                    downloaded = 0,
-                    failed = 0,
-                    currentZoom = zoomMin,
-                    sourceName = cacheSource.name(),
-                    bytesDownloaded = 0L
-                )
-            )
-
-            if (preSkipped >= total) {
-                return@withContext Result.Success(
-                    total = total,
-                    downloaded = 0,
-                    skipped = preSkipped,
-                    failed = 0,
-                    bytesDownloaded = 0L,
-                    sourceName = cacheSource.name()
-                )
-            }
 
             var activeFetch = sources.first()
             // Per-source blacklist: a source that fails its last 3 attempts is dead
             // for this run (blocked CDN / filtered domain). Without this, every tile
             // pays the full timeout penalty of dead sources — 20k tiles × 30s = days.
+            // Local to this call, so the blacklist is cleared between runs.
             val sourceFails = HashMap<String, Int>()
             val blacklisted = HashSet<String>()
-            val maxConcurrent = activeFetch.tileSourcePolicy.maxConcurrent.coerceIn(2, 8)
+            val maxConcurrent = cacheSource.tileSourcePolicy.maxConcurrent.coerceIn(2, 8)
             val semaphore = Semaphore(maxConcurrent)
 
-            for (z in zoomMin..zoomMax) {
-                coroutineContext.ensureActive()
-                val indices = missingByZoom[z] ?: continue
-                val batches = indices.chunked(64)
+            // Batched, concurrent fetch for one zoom's worth of missing tiles.
+            // Mirrors the original crawler: process-safe resume via SqlTileWriter,
+            // source failover + dead-source blacklist, and 429/503 backoff.
+            suspend fun downloadBatch(batch: List<Long>, z: Int) {
+                coroutineScope {
+                    batch.map { tileIndex ->
+                        async {
+                            semaphore.acquire()
+                            try {
+                                coroutineContext.ensureActive()
 
-                for (batch in batches) {
-                    coroutineContext.ensureActive()
-                    coroutineScope {
-                        batch.map { tileIndex ->
-                            async {
-                                semaphore.acquire()
-                                try {
+                                // Try active source first, then sources still alive.
+                                val ordered = buildList {
+                                    if (activeFetch.name() !in blacklisted) add(activeFetch)
+                                    addAll(sources.filter {
+                                        it.name() != activeFetch.name() && it.name() !in blacklisted
+                                    })
+                                }
+                                var ok = false
+                                var lastError: String? = null
+                                for (fetchSrc in ordered) {
                                     coroutineContext.ensureActive()
-
-                                    // Try active source first, then sources still alive.
-                                    val ordered = buildList {
-                                        if (activeFetch.name() !in blacklisted) add(activeFetch)
-                                        addAll(sources.filter {
-                                            it.name() != activeFetch.name() && it.name() !in blacklisted
-                                        })
-                                    }
-                                    var ok = false
-                                    var lastError: String? = null
-                                    for (fetchSrc in ordered) {
-                                        coroutineContext.ensureActive()
-                                        when (
-                                            val r = fetchAndStore(
-                                                fetchSource = fetchSrc,
-                                                cacheSource = cacheSource,
-                                                tileIndex = tileIndex,
-                                                writer = writer
-                                            )
-                                        ) {
-                                            is Fetch.Ok -> {
-                                                sourceFails[fetchSrc.name()] = 0
-                                                bytesCounter.addAndGet(r.bytes)
-                                                downloadedCounter.incrementAndGet()
-                                                doneCounter.incrementAndGet()
-                                                activeFetch = fetchSrc
-                                                ok = true
-                                                break
+                                    when (
+                                        val r = fetchAndStore(
+                                            fetchSource = fetchSrc,
+                                            cacheSource = cacheSource,
+                                            tileIndex = tileIndex,
+                                            writer = writer
+                                        )
+                                    ) {
+                                        is Fetch.Ok -> {
+                                            sourceFails[fetchSrc.name()] = 0
+                                            bytesCounter.addAndGet(r.bytes)
+                                            downloadedCounter.incrementAndGet()
+                                            doneCounter.incrementAndGet()
+                                            activeFetch = fetchSrc
+                                            ok = true
+                                            break
+                                        }
+                                        is Fetch.Skip -> {
+                                            // empty / 404 — count as done (ocean / missing)
+                                            skippedCounter.incrementAndGet()
+                                            doneCounter.incrementAndGet()
+                                            ok = true
+                                            break
+                                        }
+                                        is Fetch.Error -> {
+                                            lastError = r.message
+                                            val fails = (sourceFails[fetchSrc.name()] ?: 0) + 1
+                                            sourceFails[fetchSrc.name()] = fails
+                                            if (fails >= 3 && fetchSrc.name() !in blacklisted) {
+                                                blacklisted += fetchSrc.name()
+                                                Log.i(TAG, "Blacklist ${fetchSrc.name()} (blocked; 3 fails)")
                                             }
-                                            is Fetch.Skip -> {
-                                                // empty / 404 — count as done (ocean / missing)
-                                                skippedCounter.incrementAndGet()
-                                                doneCounter.incrementAndGet()
-                                                ok = true
-                                                break
-                                            }
-                                            is Fetch.Error -> {
-                                                lastError = r.message
-                                                val fails = (sourceFails[fetchSrc.name()] ?: 0) + 1
-                                                sourceFails[fetchSrc.name()] = fails
-                                                if (fails >= 3 && fetchSrc.name() !in blacklisted) {
-                                                    blacklisted += fetchSrc.name()
-                                                    Log.i(TAG, "Blacklist ${fetchSrc.name()} (blocked; 3 fails)")
-                                                }
-                                                // Rate-limit: brief backoff so Iranian / shared CDNs recover
-                                                if (r.message.contains("rate-limit") ||
-                                                    r.message.contains("429") ||
-                                                    r.message.contains("503")
-                                                ) {
-                                                    try {
-                                                        Thread.sleep(400L)
-                                                    } catch (_: InterruptedException) {
-                                                    }
+                                            // Rate-limit: brief backoff so Iranian / shared CDNs recover
+                                            if (r.message.contains("rate-limit") ||
+                                                r.message.contains("429") ||
+                                                r.message.contains("503")
+                                            ) {
+                                                try {
+                                                    Thread.sleep(400L)
+                                                } catch (_: InterruptedException) {
                                                 }
                                             }
                                         }
                                     }
-                                    if (!ok) {
-                                        failedCounter.incrementAndGet()
-                                        doneCounter.incrementAndGet()
-                                        Log.w(TAG, "tile fail z=$z ${MapTileIndex.toString(tileIndex)}: $lastError")
-                                    }
-                                    progressMutex.withLock { emit(z, activeFetch.name()) }
-                                } finally {
-                                    semaphore.release()
                                 }
+                                if (!ok) {
+                                    failedCounter.incrementAndGet()
+                                    doneCounter.incrementAndGet()
+                                    Log.w(TAG, "tile fail z=$z ${MapTileIndex.toString(tileIndex)}: $lastError")
+                                }
+                                progressMutex.withLock { emit(z, activeFetch.name()) }
+                            } finally {
+                                semaphore.release()
                             }
-                        }.awaitAll()
+                        }
+                    }.awaitAll()
+                }
+            }
+
+            // Stream tile indices per-zoom. Resume by skipping tiles already present
+            // in SqlTileWriter (incl. legacy cache names); download the rest in
+            // batches of 64 so only ONE zoom's worth of indices is ever held in
+            // memory at a time. Antimeridian wrap is handled by tileIndicesForZoom.
+            val batch = ArrayList<Long>(64)
+            for (z in zoomMin..zoomMax) {
+                coroutineContext.ensureActive()
+                for (idx in tileIndicesForZoom(box, z)) {
+                    val already = writer.exists(cacheSource, idx) ||
+                        legacySources.any { writer.exists(it, idx) }
+                    if (already) {
+                        skippedCounter.incrementAndGet()
+                        doneCounter.incrementAndGet()
+                    } else {
+                        batch.add(idx)
+                        if (batch.size >= 64) {
+                            downloadBatch(batch, z)
+                            batch.clear()
+                        }
                     }
                 }
+                if (batch.isNotEmpty()) {
+                    downloadBatch(batch, z)
+                    batch.clear()
+                }
+                emit(z, activeFetch.name())
             }
 
             // Final progress
@@ -407,21 +399,8 @@ class ResumableTileDownloader(
         ): Map<Int, List<Long>> {
             val map = linkedMapOf<Int, List<Long>>()
             for (z in zoomMin..zoomMax) {
-                val n = 1 shl z
-                val xMin = lonToTileX(box.lonWest, z).coerceIn(0, n - 1)
-                val xMax = lonToTileX(box.lonEast, z).coerceIn(0, n - 1)
-                val yMin = latToTileY(box.latNorth, z).coerceIn(0, n - 1)
-                val yMax = latToTileY(box.latSouth, z).coerceIn(0, n - 1)
-                val xa = min(xMin, xMax)
-                val xb = max(xMin, xMax)
-                val ya = min(yMin, yMax)
-                val yb = max(yMin, yMax)
-                val list = ArrayList<Long>((xb - xa + 1) * (yb - ya + 1))
-                for (x in xa..xb) {
-                    for (y in ya..yb) {
-                        list += MapTileIndex.getTileIndex(z, x, y)
-                    }
-                }
+                val list = ArrayList<Long>()
+                for (idx in tileIndicesForZoom(box, z)) list += idx
                 map[z] = list
             }
             return map
@@ -430,18 +409,52 @@ class ResumableTileDownloader(
         fun estimateTileCount(box: BoundingBox, zoomMin: Int, zoomMax: Int): Int =
             enumerateTiles(box, zoomMin, zoomMax).values.sumOf { it.size }
 
-        /** Lightweight tile count for size estimates — no allocation, opposite of [enumerateTiles]. */
+        /** Lightweight tile count for size estimates — no allocation, consistent with [enumerateTiles]. */
         fun countTiles(box: BoundingBox, zoomMin: Int, zoomMax: Int): Long {
             var total = 0L
             for (z in zoomMin..zoomMax) {
                 val n = 1 shl z
-                val xa = lonToTileX(box.lonWest, z).coerceIn(0, n - 1)
-                val xb = lonToTileX(box.lonEast, z).coerceIn(0, n - 1)
-                val ya = latToTileY(box.latNorth, z).coerceIn(0, n - 1)
-                val yb = latToTileY(box.latSouth, z).coerceIn(0, n - 1)
-                total += (kotlin.math.abs(xb - xa) + 1L) * (kotlin.math.abs(yb - ya) + 1L)
+                val yNorth = latToTileY(box.latNorth, z).coerceIn(0, n - 1)
+                val ySouth = latToTileY(box.latSouth, z).coerceIn(0, n - 1)
+                val yCount = (kotlin.math.abs(ySouth - yNorth) + 1L)
+                for (r in xRangesForZoom(box, z, n)) {
+                    total += (r.last - r.first + 1L) * yCount
+                }
             }
             return total
+        }
+
+        /**
+         * Lazily yield every tile index for a single zoom, including across the
+         * antimeridian when [BoundingBox.lonWest] > [BoundingBox.lonEast].
+         */
+        internal fun tileIndicesForZoom(box: BoundingBox, z: Int): Sequence<Long> = sequence {
+            val n = 1 shl z
+            val yNorth = latToTileY(box.latNorth, z).coerceIn(0, n - 1)
+            val ySouth = latToTileY(box.latSouth, z).coerceIn(0, n - 1)
+            val ya = min(yNorth, ySouth)
+            val yb = max(yNorth, ySouth)
+            for (r in xRangesForZoom(box, z, n)) {
+                for (x in r) {
+                    for (y in ya..yb) {
+                        yield(MapTileIndex.getTileIndex(z, x, y))
+                    }
+                }
+            }
+        }
+
+        /** X tile ranges for a zoom, splitting into two segments on antimeridian wrap. */
+        private fun xRangesForZoom(box: BoundingBox, z: Int, n: Int): List<IntRange> {
+            val xWest = lonToTileX(box.lonWest, z).coerceIn(0, n - 1)
+            val xEast = lonToTileX(box.lonEast, z).coerceIn(0, n - 1)
+            return if (box.lonWest > box.lonEast) {
+                // Box crosses the antimeridian: enumerate [xWest..n-1] then [0..xEast].
+                listOf(xWest..(n - 1), 0..xEast)
+            } else {
+                val xa = min(xWest, xEast)
+                val xb = max(xWest, xEast)
+                listOf(xa..xb)
+            }
         }
 
         internal fun lonToTileX(lon: Double, z: Int): Int {

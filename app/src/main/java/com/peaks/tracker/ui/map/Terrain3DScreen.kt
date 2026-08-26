@@ -185,8 +185,12 @@ fun Terrain3DScreen(
     // same data the terrain mesh is built from, served by the reachable API host.
     LaunchedEffect(tapped) {
         val t = tapped ?: return@LaunchedEffect
-        if (t.elevation != null) return@LaunchedEffect
-        tapped = t.copy(elevation = demElevationAt(t.lat, t.lon))
+        // Skip once resolved (elevation present) OR once failed: re-assigning the
+        // tapped object must not re-trigger this effect, or a failed fetch would
+        // loop forever and leave the "در حال محاسبه…" card stuck.
+        if (t.elevation != null || t.failed) return@LaunchedEffect
+        val elev = demElevationAt(t.lat, t.lon)
+        tapped = t.copy(elevation = elev, failed = elev == null)
     }
 
     DisposableEffect(lifecycle, mapView) {
@@ -470,7 +474,11 @@ fun Terrain3DScreen(
                     Column(Modifier.weight(1f)) {
                         Text("ارتفاع نقطه", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            t.elevation?.let { "${it.toInt()} متر" } ?: "در حال محاسبه…",
+                            when {
+                                t.elevation != null -> "${t.elevation.toInt()} متر"
+                                t.failed -> "خطا در دریافت ارتفاع"
+                                else -> "در حال محاسبه…"
+                            },
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
@@ -607,7 +615,12 @@ private fun ensureTapPointLayer(map: MapLibreMap) {
 }
 
 /** Point tapped on the 3D map; elevation filled in async from our DEM tiles. */
-private data class TappedPoint(val lat: Double, val lon: Double, val elevation: Double?)
+private data class TappedPoint(
+    val lat: Double,
+    val lon: Double,
+    val elevation: Double?,
+    val failed: Boolean = false
+)
 
 private fun pointFeatureJson(lat: Double, lon: Double): String {
     val fc = JsonObject()

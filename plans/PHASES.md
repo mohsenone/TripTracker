@@ -82,8 +82,25 @@ Fresh `/improve` + `/fix` pass after community server + compass-marker work.
 
 ## Remaining (optional backlog)
 
-- Finish splitting `ToolsScreen` / `OfflineMapManager`
-- Translate remaining `t_*` strings for ar/zh/hi/ru/ur/he
-- Full AES walkie crypto (beyond shared PIN filter)
+- Finish splitting `ToolsScreen` (OfflineMapManager offline crawler handled in 2026-08 offline/3D hardening)
+- Translate remaining `t_*` strings for ar/zh/hi/ru/ur/he → **backlog** (large copy work)
+- Full AES walkie crypto → **done/scoped**: shared 4-digit PIN filter shipped (Phase 3); full AES deferred
 - Room annotations / ksp if migrating off raw SQLite helper
 - Flush in-memory track waypoints on FGS notification Stop (today: last 5s DB save)
+
+## 2026-08 offline/3D hardening
+
+Bug-fix + audit pass on the offline tile downloader, MapLibre 3D screen, and docs.
+No features added.
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | `ResumableTileDownloader`: stream tile enumeration per-zoom (Bug A — avoided holding every tile index for all zooms in memory; OOM risk on-device) | ✅ |
+| 2 | `ResumableTileDownloader`: dateline wrap in `enumerateTiles`/`countTiles` (Bug B — two-segment x-range when `lonWest > lonEast`); added JVM unit test (normal + wrap) | ✅ |
+| 3 | `ResumableTileDownloader`: kept process-safe resume (skip cached in `SqlTileWriter`), source failover + dead-source blacklist + 429/503 backoff intact | ✅ |
+| 4 | `Terrain3DScreen`: fix tap→elevation `LaunchedEffect` infinite retry / stuck "در حال محاسبه…" card on DEM fetch failure (added `failed` flag, error string) | ✅ |
+| 5 | `Terrain3DScreen`: verified `MapLibre.getInstance`+`MapView.onCreate` before `getMapAsync`, 4 basemap `BASE_LAYER_IDS` visibility switch, DEM/`{base}/dem/{z}/{x}/{y}.png` terrarium decode math | ✅ audit, no bug |
+| 6 | `OfflineMapManager` / `OfflineMapDownloadService` / `MapStyleHelper`: audited — blacklist cleared per run, resume totals consistent, no zooms skipped, style restored when offline toggled off — **no genuine bug found** | ✅ audit |
+| 7 | Docs: README version → 2.17.0 (was stale 2.9.24+); marked `PRODUCTION_READINESS_REPORT.md` ARCHIVED/STALE with pointer to README | ✅ |
+
+**Verify:** `./gradlew --no-daemon testDebugUnitTest compileDebugKotlin -q`
