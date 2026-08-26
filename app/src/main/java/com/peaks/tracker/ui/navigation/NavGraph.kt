@@ -36,6 +36,7 @@ object Routes {
     const val TOOLS_PAGE = "tools/{toolPage}"
     const val TOOLS_OFFLINE = "tools_offline"
     const val TERRAIN_3D = "terrain_3d/{lat}/{lon}"
+    const val SKY_EVENTS = "sky_events"
 
     const val KEY_APPLY_TRACK_ID = "apply_track_id"
 
@@ -132,7 +133,18 @@ fun PeaksNavHost(
                     navController.navigate(Routes.terrain3d(lat, lon)) {
                         launchSingleTop = true
                     }
+                },
+                onNavigateToSkyEvents = {
+                    navController.navigate(Routes.SKY_EVENTS) {
+                        launchSingleTop = true
+                    }
                 }
+            )
+        }
+
+        composable(Routes.SKY_EVENTS) {
+            com.peaks.tracker.ui.astro.SkyEventsScreen(
+                onBack = { navController.popBackStack() }
             )
         }
 

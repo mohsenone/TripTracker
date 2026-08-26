@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.Card
@@ -128,6 +129,7 @@ fun MapLibreMapScreen(
     onNavigateToTools: (ToolPage) -> Unit = {},
     onNavigateToOfflineMaps: () -> Unit = {},
     onNavigateToTerrain3D: (Double, Double) -> Unit = { _, _ -> },
+    onNavigateToSkyEvents: () -> Unit = {},
     onRouteToDestination: suspend (Double, Double) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
@@ -590,6 +592,11 @@ fun MapLibreMapScreen(
             HorizontalDivider()
             MenuRow(Icons.Filled.Download, "نقشههای آفلاین") {
                 onNavigateToOfflineMaps()
+                showMenu = false
+            }
+            HorizontalDivider()
+            MenuRow(Icons.Filled.Star, "رویدادهای نجومی") {
+                onNavigateToSkyEvents()
                 showMenu = false
             }
             Spacer(Modifier.height(24.dp))
