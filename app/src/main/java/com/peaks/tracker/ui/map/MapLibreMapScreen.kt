@@ -78,6 +78,7 @@ import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.ui.tools.ToolPage
 import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
+import com.peaks.tracker.ui.map.MapNavOverlays
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -551,48 +552,15 @@ fun MapLibreMapScreen(
             }
         }
 
-        // Tapped point → elevation (from the shared VM / DEM).
-        uiState.tappedPoint?.let { tp ->
-            Card(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 72.dp)
-                    .widthIn(max = 320.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
-                )
-            ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("ارتفاع نقطه", style = MaterialTheme.typography.titleSmall)
-                        val tappedElev = uiState.tappedElevation
-                        Text(
-                            when {
-                                tappedElev != null -> "${tappedElev.toInt()} متر"
-                                uiState.isLoadingTappedElev -> "در حال محاسبه…"
-                                else -> "—"
-                            },
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            String.format(
-                                java.util.Locale.US, "%.5f, %.5f", tp.lat, tp.lon
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = { mapViewModel.clearTappedPoint() }) {
-                        Icon(Icons.Filled.Close, contentDescription = "بستن")
-                    }
-                }
-            }
-        }
+        
+        // New navigation overlays: view-mode, nav-profile, route-to-here, speed/altitude gauges
+        MapNavOverlays(
+            mapViewModel = mapViewModel,
+            gps = gps,
+            uiState = uiState,
+            onRouteToHere = { lat, lon -> scope.launch { mapViewModel.navigateTo(lat, lon) } },
+            onCloseTap = { mapViewModel.clearTappedPoint() }
+        )
     }
 
     if (showMenu) {
