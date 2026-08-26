@@ -600,7 +600,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun routeProfile(): String =
-        if (_uiState.value.drivingMode) "driving" else "foot"
+        _uiState.value.navProfile.osrmProfile
 
     private fun maybeRecalcDriving(lat: Double, lon: Double, force: Boolean = false) {
         if (!_uiState.value.drivingMode || !_uiState.value.isNavigating) return
@@ -664,6 +664,27 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val track = trackRepository.getAllTracks().firstOrNull { it.id == trackId } ?: return@launch
             applySavedTrack(track)
+        }
+    }
+
+    /** Navigate from the current position to an arbitrary tapped point using [MapUiState.navProfile]. */
+    fun navigateTo(destLat: Double, destLon: Double) {
+        val g = _gpsHud.value
+        viewModelScope.launch {
+            val pts = peakRepository.getRouteWithOfflineCache(
+                routeProfile(), g.userLat, g.userLon, destLat, destLon
+            )
+            if (pts != null && pts.size >= 2) {
+                applySavedTrack(
+                    Track(
+                        name = "مسیر به مقصد",
+                        waypoints = pts.map { Waypoint(lat = it.lat, lon = it.lon) }
+                    )
+                )
+                _uiState.update { it.copy(viewMode = MapViewMode.FOLLOW_NAV) }
+            } else {
+                _uiState.update { it.copy(mapMessage = "مسیری به این مقصد پیدا نشد") }
+            }
         }
     }
 
