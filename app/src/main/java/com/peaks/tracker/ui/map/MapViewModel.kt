@@ -25,6 +25,29 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Map camera / rendering mode shared by the single MapLibre map engine. */
+enum class MapViewMode(val key: String) {
+    /** Flat, north-up 2D view (tilt 0). */
+    MAP_2D("2d"),
+    /** Tilted, free-orbit 3D view. */
+    ORBIT_3D("3d"),
+    /** Third-person navigation camera that follows the subject. */
+    FOLLOW_NAV("follow")
+}
+
+/** Routing profile for navigation (OSRM profile). */
+enum class NavProfile(val key: String, val osrmProfile: String) {
+    CAR("car", "driving"),
+    MOTORCYCLE("motorcycle", "driving"),
+    BICYCLE("bicycle", "cycling"),
+    WALKING("walking", "foot");
+
+    companion object {
+        fun fromKey(key: String?): NavProfile =
+            entries.firstOrNull { it.key == key } ?: CAR
+    }
+}
+
 /**
  * High-frequency GPS / nav HUD fields.
  * Updated every location tick without forcing structural map recomposition.
@@ -123,7 +146,11 @@ data class MapUiState(
     /** One-shot user-visible error (community nav, etc.). */
     val mapMessage: String? = null,
     /** Waze-like driving camera + speedometer + car routing. */
-    val drivingMode: Boolean = false
+    val drivingMode: Boolean = false,
+    /** Camera/rendering mode for the single MapLibre map. */
+    val viewMode: MapViewMode = MapViewMode.MAP_2D,
+    /** Routing profile for navigation. */
+    val navProfile: NavProfile = NavProfile.CAR
 )
 
 class MapViewModel(application: Application) : AndroidViewModel(application) {
@@ -233,6 +260,17 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearMapMessage() {
         _uiState.update { it.copy(mapMessage = null) }
+    }
+
+    /** Select the MapLibre camera mode (2D / 3D orbit / third-person nav). */
+    fun setViewMode(mode: MapViewMode) {
+        _uiState.update { it.copy(viewMode = mode) }
+    }
+
+    /** Select the routing profile used when navigating to a tapped point. */
+    fun setNavProfile(profile: NavProfile) {
+        prefs.navProfile = profile
+        _uiState.update { it.copy(navProfile = profile) }
     }
 
     private fun observeNetwork() {

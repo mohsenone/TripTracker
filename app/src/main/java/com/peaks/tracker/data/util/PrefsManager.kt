@@ -131,6 +131,11 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean(KEY_DRIVING_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_DRIVING_MODE, value).apply()
 
+    /** Routing profile for navigation (see [com.peaks.tracker.ui.map.NavProfile]). */
+    var navProfile: com.peaks.tracker.ui.map.NavProfile
+        get() = com.peaks.tracker.ui.map.NavProfile.fromKey(prefs.getString(KEY_NAV_PROFILE, null))
+        set(value) = prefs.edit().putString(KEY_NAV_PROFILE, value.key).apply()
+
     /**
      * Prefer a real .mbtiles archive over online tile sources when available.
      * Default OFF — OpenAndroMaps country packs are .map (not MBTiles); leaving this
@@ -286,6 +291,7 @@ class PrefsManager(context: Context) {
         private const val KEY_WALK_SPEED = "walk_speed"
         private const val KEY_TERRAIN_3D = "terrain_3d"
         private const val KEY_DRIVING_MODE = "driving_mode"
+        private const val KEY_NAV_PROFILE = "nav_profile"
         private const val KEY_PREFER_MBTILES = "prefer_offline_mbtiles"
         private const val KEY_MAP_STYLE = "map_style_name"
         private const val KEY_COMMUNITY_TOKEN = "community_auth_token"
