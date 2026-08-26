@@ -558,6 +558,11 @@ fun MapLibreMapScreen(
             mapViewModel = mapViewModel,
             gps = gps,
             uiState = uiState,
+            baseIndex = baseIndex,
+            onSwitchBasemap = { idx ->
+                baseIndex = idx
+                switchBasemap(mapRef[0], idx)
+            },
             onRouteToHere = { lat, lon -> scope.launch { mapViewModel.navigateTo(lat, lon) } },
             onCloseTap = { mapViewModel.clearTappedPoint() }
         )

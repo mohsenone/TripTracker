@@ -62,6 +62,14 @@ import androidx.compose.ui.unit.sp
 import com.peaks.tracker.R
 import com.peaks.tracker.data.model.GeoPoint2
 
+/** Basemap chips: label + index into MapLibreMapScreen's BASE_LAYER_IDS. */
+private val BASEMAP_CHOICES = listOf(
+    "نقشه" to 0,
+    "توپو" to 1,
+    "ماهواره" to 2,
+    "تیره" to 3
+)
+
 /**
  * Map navigation overlays: view-mode control, routing profile selector, route-to-here button,
  * and real-time speed/altitude gauges.
@@ -75,15 +83,19 @@ fun MapNavOverlays(
     mapViewModel: MapViewModel,
     gps: MapGpsHudState,
     uiState: MapUiState,
+    baseIndex: Int,
+    onSwitchBasemap: (Int) -> Unit,
     onRouteToHere: (Double, Double) -> Unit,
     onCloseTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        // Top controls row: view mode + nav profile
+        // Top controls card: basemap + view mode + nav profile (one card, no overlap with other buttons)
         MapTopControls(
             mapViewModel = mapViewModel,
             uiState = uiState,
+            baseIndex = baseIndex,
+            onSwitchBasemap = onSwitchBasemap,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -126,6 +138,8 @@ fun MapNavOverlays(
 private fun MapTopControls(
     mapViewModel: MapViewModel,
     uiState: MapUiState,
+    baseIndex: Int,
+    onSwitchBasemap: (Int) -> Unit,
     modifier: Modifier
 ) {
     val context = LocalContext.current
@@ -143,6 +157,28 @@ private fun MapTopControls(
             modifier = Modifier.padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Basemap row (kept in this card so it never overlaps the new controls)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                BASEMAP_CHOICES.forEach { (label, idx) ->
+                    FilterChip(
+                        selected = baseIndex == idx,
+                        onClick = { onSwitchBasemap(idx) },
+                        label = { Text(label, maxLines = 1) },
+                        modifier = Modifier.weight(1f, fill = true),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer
+                        ),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
             // View Mode row
             Row(
                 modifier = Modifier.fillMaxWidth(),
