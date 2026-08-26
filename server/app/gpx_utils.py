@@ -49,6 +49,24 @@ def _local(tag: str) -> str:
     return tag
 
 
+# Cap parsed points to bound CPU/memory on the 8MB max upload.
+MAX_POINTS = 200_000
+
+
+def _coord(lat, lon):
+    """Validated (lat, lon) tuple, or None if missing / non-finite / out of range."""
+    try:
+        latf = float(lat)
+        lonf = float(lon)
+    except (ValueError, TypeError):
+        return None
+    if not (math.isfinite(latf) and math.isfinite(lonf)):
+        return None
+    if not (-90.0 <= latf <= 90.0 and -180.0 <= lonf <= 180.0):
+        return None
+    return latf, lonf
+
+
 def _parse_iso_ms(s: Optional[str]) -> Optional[int]:
     if not s:
         return None
@@ -103,6 +121,10 @@ def parse_gpx(content: str | bytes) -> ParsedGpx:
             lon = float(el.attrib["lon"])
         except (KeyError, ValueError):
             continue
+        c = _coord(el.attrib.get("lat"), el.attrib.get("lon"))
+        if c is None:
+            continue
+        lat, lon = c
         ele = None
         tms = None
         for child in el:
@@ -117,17 +139,18 @@ def parse_gpx(content: str | bytes) -> ParsedGpx:
         # Skip pure waypoints if we already have track points (wpt often POIs)
         if tag == "wpt" and points:
             continue
+        if len(points) >= MAX_POINTS:
+            continue
         points.append(TrackPoint(lat=lat, lon=lon, ele=ele, time_ms=tms))
 
     # Prefer trkpt/rtept only if mixed with many wpts
     trk_only = []
     for el in root.iter():
         if _local(el.tag) in ("trkpt", "rtept"):
-            try:
-                lat = float(el.attrib["lat"])
-                lon = float(el.attrib["lon"])
-            except (KeyError, ValueError):
+            c = _coord(el.attrib.get("lat"), el.attrib.get("lon"))
+            if c is None:
                 continue
+            lat, lon = c
             ele = None
             tms = None
             for child in el:
@@ -139,6 +162,8 @@ def parse_gpx(content: str | bytes) -> ParsedGpx:
                         pass
                 elif ct == "time":
                     tms = _parse_iso_ms(child.text)
+            if len(trk_only) >= MAX_POINTS:
+                continue
             trk_only.append(TrackPoint(lat=lat, lon=lon, ele=ele, time_ms=tms))
     if len(trk_only) >= 2:
         points = trk_only

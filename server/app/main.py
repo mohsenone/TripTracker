@@ -34,6 +34,12 @@ from .db import (
     user_public,
 )
 from .gpx_utils import parse_gpx, points_to_json
+from .ratelimit import (
+    auth_ip_limiter,
+    auth_user_ip_limiter,
+    get_client_ip,
+    trail_create_limiter,
+)
 
 # Resolve JWT secret before first request
 config.JWT_SECRET = config.load_or_create_jwt_secret()
@@ -297,7 +303,11 @@ def _require_admin(x_admin_token: Optional[str] = Header(default=None, alias="X-
 def _public_base(request: Request) -> str:
     """Build absolute origin, honoring reverse-proxy headers (Caddy / nginx)."""
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or "localhost"
+    if proto not in ("http", "https"):
+        proto = "https"
+    requested = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    fallback = request.client.host if request.client else "localhost"
+    host = config.allowed_host(requested, fallback)
     # When mounted under handle_path /peaks-api, Caddy does not forward a prefix;
     # clients use full base URL including /peaks-api/ themselves.
     return f"{proto}://{host}".rstrip("/")
@@ -378,8 +388,20 @@ def root():
 # ─── Auth ──────────────────────────────────────────────────────────────────
 
 @app.post("/auth/register")
-def register(body: RegisterBody):
+def register(body: RegisterBody, request: Request):
+    # Rate limit: per username+IP and per IP
+    ip = get_client_ip(request)
     username = body.username.strip()
+    user_ip_key = f"{username.lower()}:{ip}"
+    allowed, _ = auth_user_ip_limiter.check(
+        user_ip_key, config.RATE_AUTH_USER_IP_PER_MIN
+    )
+    if not allowed:
+        raise HTTPException(429, "Too many registration attempts for this user from this IP")
+    allowed, _ = auth_ip_limiter.check(ip, config.RATE_AUTH_IP_PER_MIN)
+    if not allowed:
+        raise HTTPException(429, "Too many registration attempts from this IP")
+
     if not _valid_username(username):
         raise HTTPException(400, "Invalid username (3-32 letters/digits/underscore/Persian)")
     display = (body.display_name or username).strip()[:64]
@@ -407,11 +429,24 @@ def register(body: RegisterBody):
 
 
 @app.post("/auth/login")
-def login(body: LoginBody):
+def login(body: LoginBody, request: Request):
+    # Rate limit: per username+IP and per IP
+    ip = get_client_ip(request)
+    username = body.username.strip().lower()
+    user_ip_key = f"{username}:{ip}"
+    allowed, _ = auth_user_ip_limiter.check(
+        user_ip_key, config.RATE_AUTH_USER_IP_PER_MIN
+    )
+    if not allowed:
+        raise HTTPException(429, "Too many login attempts for this user from this IP")
+    allowed, _ = auth_ip_limiter.check(ip, config.RATE_AUTH_IP_PER_MIN)
+    if not allowed:
+        raise HTTPException(429, "Too many login attempts from this IP")
+
     with get_db() as conn:
         row = conn.execute(
             "SELECT * FROM users WHERE username = ? COLLATE NOCASE",
-            (body.username.strip(),),
+            (username,),
         ).fetchone()
         if not row or not verify_password(body.password, row["password_hash"]):
             raise HTTPException(401, "Invalid username or password")
@@ -612,6 +647,7 @@ def download_gpx(trail_id: str, user: Optional[dict] = Depends(optional_user)):
 
 @app.post("/trails")
 async def create_trail(
+    request: Request,
     title: str = Form(...),
     description: str = Form(""),
     activity: str = Form("hiking"),
@@ -621,6 +657,13 @@ async def create_trail(
     gpx: UploadFile = File(...),
     user: dict = Depends(require_user),
 ):
+    # Rate limit: per user
+    allowed, _ = trail_create_limiter.check(
+        f"user:{user['id']}", config.RATE_TRAIL_CREATE_USER_PER_MIN
+    )
+    if not allowed:
+        raise HTTPException(429, "Too many trail creation attempts")
+
     activity = activity.lower().strip()
     difficulty = difficulty.lower().strip()
     visibility = visibility.lower().strip()
@@ -874,14 +917,46 @@ async def upload_photo(
             raise HTTPException(413, "Photo too large")
         if len(raw) < 32:
             raise HTTPException(400, "Invalid photo")
-        # basic magic check
-        if not (raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n"):
-            raise HTTPException(400, "Only JPEG/PNG supported")
-        ext = ".jpg" if raw[:3] == b"\xff\xd8\xff" else ".png"
+        # Photo count caps (per trail / per user) before persisting anything.
+        n_trail = conn.execute(
+            "SELECT COUNT(*) AS c FROM trail_photos WHERE trail_id = ?", (trail_id,)
+        ).fetchone()["c"]
+        if n_trail >= config.MAX_PHOTOS_PER_TRAIL:
+            raise HTTPException(413, "Photo limit reached for this trail")
+        n_user = conn.execute(
+            "SELECT COUNT(*) AS c FROM trail_photos WHERE user_id = ?", (user["id"],)
+        ).fetchone()["c"]
+        if n_user >= config.MAX_PHOTOS_PER_USER:
+            raise HTTPException(413, "Photo limit reached for this user")
+        # Validate + normalize with Pillow: guarantees a genuinely decodable image
+        # and re-encodes to strip any embedded payload / EXIF / polyglot tail.
+        from io import BytesIO
+
+        from PIL import Image
+
+        try:
+            img = Image.open(BytesIO(raw))
+            img.load()
+            if img.format not in ("JPEG", "PNG", "WEBP"):
+                raise HTTPException(400, "Only JPEG/PNG supported")
+            out = BytesIO()
+            if img.format == "JPEG":
+                img.convert("RGB").save(out, "JPEG", quality=88)
+                ext = ".jpg"
+            else:
+                img.save(out, "PNG", optimize=True)
+                ext = ".png"
+            normalized = out.getvalue()
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(400, "Invalid or corrupted image")
+        if len(normalized) <= 32:
+            raise HTTPException(400, "Invalid image")
         pid = new_id()
         fname = f"{trail_id}_{pid}{ext}"
         full = config.PHOTO_DIR / fname
-        full.write_bytes(raw)
+        full.write_bytes(normalized)
         ts = now_ms()
         conn.execute(
             "INSERT INTO trail_photos (id, trail_id, user_id, path, created_at) VALUES (?,?,?,?,?)",
