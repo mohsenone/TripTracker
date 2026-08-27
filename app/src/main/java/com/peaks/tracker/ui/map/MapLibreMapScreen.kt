@@ -371,26 +371,6 @@ fun MapLibreMapScreen(
             }
         }
 
-        // Basemap switcher.
-        Row(
-            Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            BASE_CHOICES.forEach { (label, idx) ->
-                FilterChip(
-                    selected = baseIndex == idx,
-                    onClick = {
-                        baseIndex = idx
-                        switchBasemap(mapRef[0], idx)
-                    },
-                    label = { Text(label) }
-                )
-            }
-        }
-
         onBack?.let { back ->
             FilledIconButton(
                 onClick = back,

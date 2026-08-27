@@ -21,6 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Motorcycle
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,12 +66,12 @@ import androidx.compose.ui.unit.sp
 import com.peaks.tracker.R
 import com.peaks.tracker.data.model.GeoPoint2
 
-/** Basemap chips: label + index into MapLibreMapScreen's BASE_LAYER_IDS. */
+/** Basemap chips: icon + index into MapLibreMapScreen's BASE_LAYER_IDS. */
 private val BASEMAP_CHOICES = listOf(
-    "نقشه" to 0,
-    "توپو" to 1,
-    "ماهواره" to 2,
-    "تیره" to 3
+    Icons.Filled.Map to 0,
+    Icons.Filled.Terrain to 1,
+    Icons.Filled.Explore to 2,
+    Icons.Filled.DarkMode to 3
 )
 
 /**
@@ -162,11 +166,17 @@ private fun MapTopControls(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                BASEMAP_CHOICES.forEach { (label, idx) ->
+                BASEMAP_CHOICES.forEach { (icon, idx) ->
                     FilterChip(
                         selected = baseIndex == idx,
                         onClick = { onSwitchBasemap(idx) },
-                        label = { Text(label, maxLines = 1) },
+                        label = {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
                         modifier = Modifier.weight(1f, fill = true),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
@@ -188,7 +198,17 @@ private fun MapTopControls(
                     FilterChip(
                         selected = uiState.viewMode == mode,
                         onClick = { mapViewModel.setViewMode(mode) },
-                        label = { Text(mode.persianLabel, maxLines = 1) },
+                        label = {
+                            Icon(
+                                imageVector = mode.icon,
+                                contentDescription = mode.persianLabel,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (uiState.viewMode == mode)
+                                    MaterialTheme.colorScheme.onPrimary
+                                else
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        },
                         modifier = Modifier.weight(1f, fill = true),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
@@ -213,22 +233,15 @@ private fun MapTopControls(
                         selected = uiState.navProfile == profile,
                         onClick = { mapViewModel.setNavProfile(profile) },
                         label = {
-                            Row(
-                                modifier = Modifier.padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = profile.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = if (uiState.navProfile == profile)
-                                        MaterialTheme.colorScheme.onPrimary
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(profile.persianLabel, maxLines = 1)
-                            }
+                            Icon(
+                                imageVector = profile.icon,
+                                contentDescription = profile.persianLabel,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (uiState.navProfile == profile)
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                else
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         },
                         modifier = Modifier.weight(1f, fill = true),
                         colors = FilterChipDefaults.filterChipColors(
@@ -424,6 +437,13 @@ private val MapViewMode.persianLabel: String
         MapViewMode.MAP_2D -> "نقشه (۲D)"
         MapViewMode.ORBIT_3D -> "سه‌بعدی"
         MapViewMode.FOLLOW_NAV -> "دنبال‌کردن"
+    }
+
+private val MapViewMode.icon: androidx.compose.ui.graphics.vector.ImageVector
+    get() = when (this) {
+        MapViewMode.MAP_2D -> Icons.Filled.GridOn
+        MapViewMode.ORBIT_3D -> Icons.Filled.ViewInAr
+        MapViewMode.FOLLOW_NAV -> Icons.Filled.Navigation
     }
 
 private val NavProfile.persianLabel: String
