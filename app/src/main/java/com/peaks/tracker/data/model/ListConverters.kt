@@ -5,7 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
 /**
- * Room TypeConverters for List<Waypoint> and List<GeoPoint2> stored as JSON.
+ * Room TypeConverters for List<Waypoint>, List<GeoPoint2>, List<TrackMedia> stored as JSON.
  */
 class ListConverters {
     private val gson = Gson()
@@ -29,6 +29,17 @@ class ListConverters {
     @TypeConverter
     fun geoPointsFromString(value: String?): List<GeoPoint2> {
         val type = TypeToken.getParameterized(List::class.java, GeoPoint2::class.java).type
+        return gson.fromJson(value, type) ?: emptyList()
+    }
+
+    @TypeConverter
+    fun trackMediaToString(value: List<TrackMedia>?): String {
+        return gson.toJson(value)
+    }
+
+    @TypeConverter
+    fun trackMediaFromString(value: String?): List<TrackMedia> {
+        val type = TypeToken.getParameterized(List::class.java, TrackMedia::class.java).type
         return gson.fromJson(value, type) ?: emptyList()
     }
 }

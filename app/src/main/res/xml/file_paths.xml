@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="gpx_exports" path="gpx/" />
     <cache-path name="shared" path="shared/" />
+    <external-files-path name="tracks_media" path="tracks_media/" />
 </paths>

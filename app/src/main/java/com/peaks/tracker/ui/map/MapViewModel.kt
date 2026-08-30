@@ -6,11 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.data.location.NavNearest
 import com.peaks.tracker.data.location.TrackingLocationService
+import com.peaks.tracker.data.media.TrackMediaStore
 import com.peaks.tracker.data.model.GeoPoint2
 import com.peaks.tracker.data.model.Peak
 import com.peaks.tracker.data.model.PlaceCategory
 import com.peaks.tracker.data.model.SearchResult
 import com.peaks.tracker.data.model.Track
+import com.peaks.tracker.data.model.TrackMedia
+import com.peaks.tracker.data.model.TrackMediaType
 import com.peaks.tracker.data.model.Trail
 import com.peaks.tracker.data.model.Waypoint
 import com.peaks.tracker.data.util.GeoUtils
@@ -1277,6 +1280,21 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 trackRepository.saveActiveTrack(updated)
             }
+        }
+    }
+
+    /**
+     * Add a photo or video to the currently recording track.
+     * This is the SINGLE WRITER for media on the active track.
+     */
+    fun addTrackMedia(type: TrackMediaType, path: String) {
+        val track = _uiState.value.currentTrack ?: return
+        val media = TrackMedia(type, path)
+        val updated = track.copy(media = track.media + media)
+        _uiState.update { it.copy(currentTrack = updated) }
+        publishLiveActive(updated)
+        viewModelScope.launch {
+            trackRepository.saveActiveTrack(updated)
         }
     }
 

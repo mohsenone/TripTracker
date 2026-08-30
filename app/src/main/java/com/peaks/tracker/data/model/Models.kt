@@ -78,6 +78,21 @@ data class Waypoint(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+/**
+ * Type of media attached to a track.
+ */
+enum class TrackMediaType { PHOTO, VIDEO }
+
+/**
+ * A photo or video captured during track recording.
+ * Stored as a file path relative to the track media directory.
+ */
+data class TrackMedia(
+    val type: TrackMediaType,
+    val path: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 data class Track(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "Route",
@@ -86,7 +101,9 @@ data class Track(
     val startTime: Long = System.currentTimeMillis(),
     val endTime: Long? = null,
     /** Optional suggested trail points (from OSM/OSRM) linked to a peak. */
-    val trailPoints: List<GeoPoint2> = emptyList()
+    val trailPoints: List<GeoPoint2> = emptyList(),
+    /** Media (photos/videos) captured during this track. */
+    val media: List<TrackMedia> = emptyList()
 ) {
     val distance: Double
         get() {

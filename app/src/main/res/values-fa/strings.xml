@@ -571,6 +571,15 @@
     <string name="checklist_check_weather">بررسی آب‌وهوا</string>
     <string name="track_default_name">مسیر</string>
     <string name="gpx_default_name">مسیر GPX</string>
+    <string name="track_camera_title">دوربین</string>
+    <string name="track_camera_photo">عکس</string>
+    <string name="track_camera_video">ویدیو</string>
+    <string name="track_camera_recording">در حال ضبط…</string>
+    <string name="track_media_photos">عکس‌ها</string>
+    <string name="track_media_videos">ویدیوها</string>
+    <string name="track_recap">کلیپ خلاصه</string>
+    <string name="track_recap_building">در حال ساخت کلیپ…</string>
+    <string name="track_recap_share">اشتراک کلیپ</string>
     <string name="cell_network_unknown">نامشخص</string>
     <string name="cell_network_cellular">سلولی</string>
     <string name="fmt_altitude_m">ارتفاع: %1$d متر</string>

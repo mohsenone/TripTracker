@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Star
@@ -80,6 +81,7 @@ import com.peaks.tracker.ui.tools.ToolPage
 import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
 import com.peaks.tracker.ui.map.MapNavOverlays
+import com.peaks.tracker.ui.map.TrackCameraScreen
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -465,7 +467,9 @@ fun MapLibreMapScreen(
         }
 
         // Recording strip (bottom-center).
-        if (activeTrack != null) {
+        var showCamera by remember { mutableStateOf(false) }
+
+        if (activeTrack != null && !showCamera) {
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -513,6 +517,17 @@ fun MapLibreMapScreen(
                             )
                         }
                     }
+                    FilledIconButton(
+                        onClick = { showCamera = true },
+                        modifier = Modifier.padding(start = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.PhotoCamera,
+                            contentDescription = "دوربین",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     FilledTonalButton(
                         onClick = { mapViewModel.stopTracking() },
                         colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
@@ -532,6 +547,20 @@ fun MapLibreMapScreen(
                     }
                 }
             }
+        }
+
+        // Camera overlay
+        if (showCamera && activeTrack != null) {
+            TrackCameraScreen(
+                trackId = activeTrack.id,
+                onPhotoCaptured = { path ->
+                    mapViewModel.addTrackMedia(com.peaks.tracker.data.model.TrackMediaType.PHOTO, path)
+                },
+                onVideoCaptured = { path ->
+                    mapViewModel.addTrackMedia(com.peaks.tracker.data.model.TrackMediaType.VIDEO, path)
+                },
+                onClose = { showCamera = false }
+            )
         }
 
         

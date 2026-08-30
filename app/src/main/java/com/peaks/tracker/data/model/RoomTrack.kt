@@ -23,6 +23,9 @@ data class RoomTrack(
     @ColumnInfo(name = "trail_points_json")
     @TypeConverters(ListConverters::class)
     val trailPoints: List<GeoPoint2> = emptyList(),
+    @ColumnInfo(name = "media_json")
+    @TypeConverters(ListConverters::class)
+    val media: List<TrackMedia> = emptyList(),
     @ColumnInfo(name = "is_active")
     val isActive: Boolean = false
 ) {
@@ -39,6 +42,7 @@ data class RoomTrack(
                 endTime = track.endTime,
                 waypoints = track.waypoints.map { RoomWaypoint.fromDomain(track.id, it) },
                 trailPoints = track.trailPoints,
+                media = track.media,
                 isActive = false // set explicitly when saving
             )
         }
@@ -55,7 +59,8 @@ data class RoomTrack(
             waypoints = waypoints.map { it.toDomain() },
             startTime = startTime,
             endTime = endTime,
-            trailPoints = trailPoints
+            trailPoints = trailPoints,
+            media = media
         )
     }
 }
