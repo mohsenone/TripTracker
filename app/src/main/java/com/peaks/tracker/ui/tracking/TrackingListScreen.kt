@@ -6,34 +6,48 @@ import androidx.compose.ui.res.stringResource
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.widget.ImageView
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import coil.compose.AsyncImage
 import com.peaks.tracker.ui.components.EmptyState
 import com.peaks.tracker.ui.components.IconBadge
 import com.peaks.tracker.ui.components.PeakTopBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.peaks.tracker.PeaksApplication
 import com.peaks.tracker.data.model.Track
+import com.peaks.tracker.data.model.TrackMedia
+import com.peaks.tracker.data.model.TrackMediaType
 import com.peaks.tracker.data.util.GeoUtils
 import com.peaks.tracker.data.util.GpxExporter
 import kotlinx.coroutines.launch
+import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
@@ -170,7 +184,29 @@ fun TrackingListScreen(
                                 )
                             }
                         },
-                        onPublish = { publishTrack = track }
+                        onPublish = { publishTrack = track },
+                        recapBusy = state.buildingRecap == track.id,
+                        onRecap = {
+                            viewModel.buildTrackRecap(track) { uri ->
+                                if (uri != null) {
+                                    scope.launch {
+                                        context.startActivity(
+                                            Intent.createChooser(
+                                                Intent(Intent.ACTION_SEND).apply {
+                                                    type = "video/mp4"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    putExtra(Intent.EXTRA_SUBJECT, track.name)
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                },
+                                                AppStrings.get(R.string.track_recap_share)
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    importMessage = AppStrings.get(R.string.track_recap_failed)
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -294,10 +330,13 @@ private fun TrackCard(
     onApply: () -> Unit,
     onDelete: () -> Unit,
     onExportGpx: () -> Unit,
-    onPublish: () -> Unit = {}
+    onPublish: () -> Unit = {},
+    onRecap: () -> Unit = {},
+    recapBusy: Boolean = false
 ) {
     val dateFormat = remember { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US) }
     val canApply = track.waypoints.size >= 2
+    var viewer by remember(track.id) { mutableStateOf<TrackMedia?>(null) }
 
     Card(
         modifier = Modifier
@@ -385,6 +424,11 @@ private fun TrackCard(
                 )
             }
 
+            if (track.media.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                MediaRow(media = track.media, onTap = { viewer = it })
+            }
+
             if (canApply) {
                 Spacer(Modifier.height(12.dp))
                 Button(
@@ -395,6 +439,94 @@ private fun TrackCard(
                     Spacer(Modifier.width(8.dp))
                     Text(AppStrings.get(R.string.t_b293057f91a0))
                 }
+            } else {
+                Spacer(Modifier.height(12.dp))
+            }
+
+            OutlinedButton(
+                onClick = onRecap,
+                enabled = !recapBusy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (recapBusy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (recapBusy) AppStrings.get(R.string.track_recap_building) else AppStrings.get(R.string.track_recap))
+            }
+        }
+    }
+
+    viewer?.let { m ->
+        MediaViewerDialog(media = m, onDismiss = { viewer = null })
+    }
+}
+
+@Composable
+private fun MediaRow(media: List<TrackMedia>, onTap: (TrackMedia) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(media) { m ->
+            Box(
+                Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)).clickable { onTap(m) }
+            ) {
+                if (m.type == TrackMediaType.VIDEO) {
+                    AsyncImage(
+                        model = File(m.path),
+                        contentDescription = m.path,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                    Box(
+                        Modifier.align(Alignment.Center)
+                            .size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.PlayCircle, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                    }
+                } else {
+                    AsyncImage(
+                        model = File(m.path),
+                        contentDescription = m.path,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaViewerDialog(media: TrackMedia, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Box(Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black)) {
+            val file = remember { File(media.path) }
+            if (media.type == TrackMediaType.VIDEO) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setVideoPath(file.absolutePath)
+                            setOnPreparedListener { it.isLooping = true; it.start() }
+                            start()
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            setImageURI(Uri.fromFile(file))
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                Icon(Icons.Filled.Close, "Close", tint = Color.White)
             }
         }
     }

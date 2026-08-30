@@ -595,6 +595,7 @@
     <string name="track_recap">Recap</string>
     <string name="track_recap_building">Building recap…</string>
     <string name="track_recap_share">Share recap</string>
+    <string name="track_recap_failed">Recap failed</string>
     <string name="cell_network_unknown">Unknown</string>
     <string name="cell_network_cellular">Cellular</string>
     <string name="fmt_altitude_m">Altitude: %1$d m</string>

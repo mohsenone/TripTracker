@@ -3,7 +3,7 @@ package com.peaks.tracker.data.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
+import com.peaks.tracker.data.model.TrackMediaType
 import java.io.File
 
 /**
@@ -102,7 +102,4 @@ object TrackMediaStore {
             timestampMs = file.nameWithoutExtension.split("_").lastOrNull()?.toLongOrNull() ?: file.lastModified()
         )
     }
-
-    fun File.get extension: String = name.substringAfterLast(".", "").lowercase()
-    fun File.get nameWithoutExtension: String = name.substringBeforeLast(".")
 }

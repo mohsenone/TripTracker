@@ -550,9 +550,10 @@ fun MapLibreMapScreen(
         }
 
         // Camera overlay
-        if (showCamera && activeTrack != null) {
+        val cameraTrack = activeTrack
+        if (showCamera && cameraTrack != null) {
             TrackCameraScreen(
-                trackId = activeTrack.id,
+                trackId = cameraTrack.id,
                 onPhotoCaptured = { path ->
                     mapViewModel.addTrackMedia(com.peaks.tracker.data.model.TrackMediaType.PHOTO, path)
                 },

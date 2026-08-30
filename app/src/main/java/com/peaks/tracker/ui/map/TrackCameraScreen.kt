@@ -8,25 +8,31 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
-import androidx.camera.core.VideoCapture
-import androidx.camera.core.VideoCapture.OutputFileOptions
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwitchCamera
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -35,31 +41,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
 import com.peaks.tracker.R
+import com.peaks.tracker.data.media.TrackMediaStore
 import com.peaks.tracker.ui.i18n.AppStrings
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/**
- * Full-screen camera screen for capturing photos and videos during track recording.
- *
- * @param trackId ID of the currently recording track (used for media directory)
- * @param onPhotoCaptured Called with file path when a photo is captured
- * @param onVideoCaptured Called with file path when a video is captured
- * @param onClose Called when the user closes the camera screen
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Full-screen CameraX camera for capturing photos and videos during track recording. */
 @Composable
 fun TrackCameraScreen(
     trackId: String,
@@ -68,375 +63,190 @@ fun TrackCameraScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val cameraExecutor: ExecutorService = remember { Executors.newSingleThreadExecutor() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val executor: ExecutorService = remember { Executors.newSingleThreadExecutor() }
+    val previewView = remember { PreviewView(context) }
 
-    var showCamera by remember { mutableStateOf(false) }
-    var isRecording by remember { mutableStateOf(false) }
-    var previewView: PreviewView? by remember { mutableStateOf(null) }
-    var cameraProvider: ProcessCameraProvider? by remember { mutableStateOf(null) }
-    var imageCapture: ImageCapture? by remember { mutableStateOf(null) }
-    var videoCapture: VideoCapture<*>? by remember { mutableStateOf(null) }
-    var currentCamera: Int by remember { mutableStateOf(CameraSelector.BACK_CAMERA) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var recording by remember { mutableStateOf<Recording?>(null) }
+    var useFront by remember { mutableStateOf(false) }
     var flashMode by remember { mutableStateOf(ImageCapture.FLASH_MODE_OFF) }
-    var capturedPhotoPath by remember { mutableStateOf<String?>(null) }
+    var modePhoto by remember { mutableStateOf(true) }
+    var lastPhoto by remember { mutableStateOf<String?>(null) }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            showCamera = true
-            bindCameraUseCases()
+    val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
+    val recorder = remember {
+        Recorder.Builder()
+            .setQualitySelector(QualitySelector.from(Quality.HIGHEST))
+            .build()
+    }
+    val videoCapture = remember { VideoCapture.withOutput(recorder) }
+
+    fun bind(provider: ProcessCameraProvider) {
+        provider.unbindAll()
+        imageCapture.flashMode = flashMode
+        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+        val selector = CameraSelector.Builder()
+            .requireLensFacing(if (useFront) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK)
+            .build()
+        try {
+            provider.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture, videoCapture)
+        } catch (_: Exception) {
         }
     }
 
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        // Audio permission handled - if granted, video recording will work
-    }
-
-    // Request camera permission on first composition
     LaunchedEffect(Unit) {
-        val hasCameraPerm = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasCameraPerm) {
-            showCamera = true
-            bindCameraUseCases()
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        cameraProvider = try { ProcessCameraProvider.getInstance(context).get() } catch (_: Exception) { null }
     }
-
-    // Bind lifecycle to camera
-    DisposableEffect(lifecycleOwner, cameraProvider) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> {
-                    if (cameraProvider != null && previewView != null) {
-                        bindCameraUseCases()
-                    }
-                }
-                Lifecycle.Event.ON_STOP -> {
-                    cameraProvider?.unbindAll()
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            cameraProvider?.unbindAll()
-            cameraExecutor.shutdown()
-        }
-    }
-
-    fun bindCameraUseCases() {
-        if (previewView == null || cameraProvider == null) return
-        cameraProvider?.unbindAll()
-
-        val preview = Preview.Builder().build().also {
-            it.setSurfaceProvider(previewView!!.surfaceProvider)
-        }
-
-        imageCapture = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setFlashMode(flashMode)
-            .build()
-
-        val recorder = androidx.camera.video.Recorder.Builder()
-            .setQualitySelector(androidx.camera.video.QualitySelector.from(
-                androidx.camera.video.Quality.HIGHEST
-            ))
-            .build()
-        videoCapture = VideoCapture.Builder(recorder).build()
-
-        val cameraSelector = CameraSelector.Builder()
-            .requireLensFacing(currentCamera)
-            .build()
-
-        cameraProvider?.bindToLifecycle(
-            lifecycleOwner,
-            cameraSelector,
-            preview,
-            imageCapture!!,
-            videoCapture!!
-        )
-    }
-
-    fun switchCamera() {
-        currentCamera = if (currentCamera == CameraSelector.BACK_CAMERA) {
-            CameraSelector.FRONT_CAMERA
-        } else {
-            CameraSelector.BACK_CAMERA
-        }
-        bindCameraUseCases()
-    }
-
-    fun toggleFlash() {
-        flashMode = when (flashMode) {
-            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-            else -> ImageCapture.FLASH_MODE_OFF
-        }
-        imageCapture?.flashMode = flashMode
+    LaunchedEffect(cameraProvider, useFront, flashMode) {
+        val p = cameraProvider ?: return@LaunchedEffect
+        bind(p)
     }
 
     fun takePhoto() {
-        imageCapture?.let { ic ->
-            val file = File(
-                com.peaks.tracker.data.media.TrackMediaStore.getTrackMediaDir(context, trackId),
-                "photo_${System.currentTimeMillis()}.jpg"
-            )
-            val outputOptions = ImageCapture.OutputFileOptions.Builder(file).build()
-            ic.takePicture(
-                outputOptions,
-                cameraExecutor,
+        val file = TrackMediaStore.createPhotoFile(context, trackId)
+        try {
+            imageCapture.takePicture(
+                ImageCapture.OutputFileOptions.Builder(file).build(),
+                executor,
                 object : ImageCapture.OnImageSavedCallback {
-                    override fun onError(exc: ImageCaptureException) {
-                        // Ignore error for now
-                    }
-
+                    override fun onError(exc: ImageCaptureException) {}
                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                        capturedPhotoPath = file.absolutePath
+                        lastPhoto = file.absolutePath
                         onPhotoCaptured(file.absolutePath)
                     }
                 }
             )
+        } catch (_: Exception) {
         }
     }
 
-    fun toggleVideoRecording() {
-        if (isRecording) {
-            // Stop recording
-            videoCapture?.stopRecording()
-            isRecording = false
-        } else {
-            // Start recording - check audio permission first
-            val hasAudioPerm = ContextCompat.checkSelfPermission(
-                context, Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasAudioPerm) {
-                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                return
-            }
-
-            val file = File(
-                com.peaks.tracker.data.media.TrackMediaStore.getTrackMediaDir(context, trackId),
-                "video_${System.currentTimeMillis()}.mp4"
-            )
-            val outputOptions = OutputFileOptions.Builder(file).build()
-            videoCapture?.startRecording(
-                outputOptions,
-                cameraExecutor,
-                object : VideoCapture.OnVideoSavedCallback {
-                    override fun onError(error: Int, message: String, cause: Throwable?) {
-                        // Ignore error for now
-                        isRecording = false
-                    }
-
-                    override fun onVideoSaved(output: VideoCapture.OutputFileResults) {
-                        onVideoCaptured(file.absolutePath)
-                        isRecording = false
-                    }
+    fun startVideo(withAudio: Boolean) {
+        if (recording != null) return
+        val file = TrackMediaStore.createVideoFile(context, trackId)
+        var pending = recorder.prepareRecording(context, FileOutputOptions.Builder(file).build())
+        if (withAudio) pending = pending.withAudioEnabled()
+        recording = pending.start(executor) { event ->
+            if (event is VideoRecordEvent.Finalize) {
+                recording = null
+                if (event.error == VideoRecordEvent.Finalize.ERROR_NONE) {
+                    onVideoCaptured(file.absolutePath)
                 }
-            )
-            isRecording = true
+            }
+        }
+    }
+
+    val recAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        startVideo(granted)
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) cameraProvider?.let(::bind)
+    }
+
+    fun toggleRecording() {
+        val r = recording
+        if (r != null) {
+            r.stop()
+            return
+        }
+        val hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (hasAudio) {
+            startVideo(true)
+        } else {
+            recAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            cameraLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            recording?.stop()
+            try { cameraProvider?.unbindAll() } catch (_: Exception) {}
+            executor.shutdown()
         }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // Camera preview
-        if (showCamera && previewView != null) {
-            androidx.compose.ui.viewinterop.AndroidView(
-                factory = { previewView!! },
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                androidx.compose.foundation.progress.CircularProgressIndicator(
-                    color = Color.White
-                )
-            }
-        }
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
-        // Captured photo thumbnail preview
-        capturedPhotoPath?.let { path ->
+        lastPhoto?.let { path ->
             Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-                    .size(80.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.1f))
-                    .clickable(onClick = { capturedPhotoPath = null })
+                Modifier.align(Alignment.TopEnd).padding(16.dp).size(80.dp)
+                    .clip(CircleShape).background(Color.White.copy(alpha = 0.15f))
+                    .clickable { lastPhoto = null }
             ) {
-                androidx.compose.ui.viewinterop.AndroidView(
-                    factory = { ctx ->
-                        android.widget.ImageView(ctx).apply {
-                            setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP)
-                            setImageURI(android.net.Uri.fromFile(File(path)))
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                AndroidView(factory = { ctx ->
+                    android.widget.ImageView(ctx).apply {
+                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                        setImageURI(android.net.Uri.fromFile(File(path)))
+                    }
+                }, modifier = Modifier.fillMaxSize())
             }
         }
 
-        // Top bar with close button
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 32.dp, start = 16.dp, end = 16.dp)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 32.dp, start = 16.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = AppStrings.get(R.string.track_camera_title),
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                )
-                IconButton(onClick = onClose) {
-                    androidx.compose.material.Icon(
-                        Icons.Filled.Close,
-                        contentDescription = "Close",
-                        tint = Color.White
-                    )
-                }
-            }
+            Text(AppStrings.get(R.string.track_camera_title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White) }
         }
 
-        // Bottom controls
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 48.dp, start = 16.dp, end = 16.dp)
-        ) {
-            // Mode toggle: Photo / Video
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                // Photo mode button
+        Column(Modifier.fillMaxWidth().padding(bottom = 48.dp, start = 16.dp, end = 16.dp)) {
+            // Photo / Video mode toggle
+            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.Center) {
                 Card(
-                    modifier = Modifier
-                        .fillMaxWidth(0.5f)
-                        .padding(end = 4.dp)
-                        .height(48.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (!isRecording) Color.White.copy(alpha = 0.2f) else Color.Transparent
-                    ),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-                    onClick = { if (isRecording) toggleVideoRecording() }
+                    modifier = Modifier.fillMaxWidth(0.45f).padding(end = 4.dp).height(44.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = if (modePhoto) Color.White.copy(alpha = 0.3f) else Color.Transparent),
+                    onClick = { if (recording == null) { modePhoto = true } }
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Filled.PhotoCamera,
-                            contentDescription = "Photo",
-                            tint = Color.White
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = AppStrings.get(R.string.track_camera_photo),
-                            color = Color.White,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                        )
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.PhotoCamera, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp)); Text(AppStrings.get(R.string.track_camera_photo), color = Color.White, fontSize = 13.sp)
                     }
                 }
-
-                // Video mode button
                 Card(
-                    modifier = Modifier
-                        .fillMaxWidth(0.5f)
-                        .padding(start = 4.dp)
-                        .height(48.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isRecording) Color(0xFFE53935).copy(alpha = 0.3f) else Color.Transparent
-                    ),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-                    onClick = { if (!isRecording) toggleVideoRecording() }
+                    modifier = Modifier.fillMaxWidth(0.45f).padding(start = 4.dp).height(44.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = if (!modePhoto) Color.White.copy(alpha = 0.3f) else Color.Transparent),
+                    onClick = { if (recording == null) { modePhoto = false } }
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            if (isRecording) Icons.Filled.Pause else Icons.Filled.Videocam,
-                            contentDescription = if (isRecording) "Stop recording" else "Video",
-                            tint = if (isRecording) Color(0xFFE53935) else Color.White
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isRecording) AppStrings.get(R.string.track_camera_recording) else AppStrings.get(R.string.track_camera_video),
-                            color = if (isRecording) Color(0xFFE53935) else Color.White,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (recording != null) Icons.Filled.Pause else Icons.Filled.Videocam, null, tint = if (recording != null) Color(0xFFE53935) else Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp)); Text(
+                            if (recording != null) AppStrings.get(R.string.track_camera_recording) else AppStrings.get(R.string.track_camera_video),
+                            color = if (recording != null) Color(0xFFE53935) else Color.White, fontSize = 13.sp
                         )
                     }
                 }
             }
 
-            // Shutter button + controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Flash toggle
-                IconButton(onClick = toggleFlash) {
-                    Icon(
-                        when (flashMode) {
-                            ImageCapture.FLASH_MODE_OFF -> Icons.Filled.FlashOff
-                            ImageCapture.FLASH_MODE_ON -> Icons.Filled.FlashOn
-                            else -> Icons.Filled.FlashOn
-                        },
-                        contentDescription = "Flash",
-                        tint = Color.White,
-                        modifier = Modifier.size(48.dp)
-                    )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {
+                    flashMode = if (flashMode == ImageCapture.FLASH_MODE_OFF) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+                    imageCapture.flashMode = flashMode
+                }) {
+                    Icon(if (flashMode == ImageCapture.FLASH_MODE_OFF) Icons.Filled.FlashOff else Icons.Filled.FlashOn, null, tint = Color.White, modifier = Modifier.size(44.dp))
                 }
 
-                // Shutter button
                 Box(
-                    modifier = Modifier
-                        .size(if (isRecording) 80.dp else 72.dp)
+                    Modifier.size(if (recording != null) 80.dp else 72.dp)
                         .clip(CircleShape)
-                        .background(if (isRecording) Color(0xFFE53935) else Color.White)
-                        .clickable(onClick = { if (isRecording) toggleVideoRecording() else takePhoto() })
+                        .background(if (recording != null) Color(0xFFE53935) else Color.White)
+                        .clickable { if (modePhoto) takePhoto() else toggleRecording() }
                 ) {
-                    if (isRecording) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .align(Alignment.Center)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
-                    }
+                    if (recording != null) Box(Modifier.size(32.dp).align(Alignment.Center).clip(CircleShape).background(Color.White))
                 }
 
-                // Switch camera
-                IconButton(onClick = switchCamera) {
-                    Icon(
-                        Icons.Filled.SwitchCamera,
-                        contentDescription = "Switch camera",
-                        tint = Color.White,
-                        modifier = Modifier.size(48.dp)
-                    )
+                IconButton(onClick = { useFront = !useFront }) {
+                    Icon(Icons.Filled.SwitchCamera, null, tint = Color.White, modifier = Modifier.size(44.dp))
                 }
             }
         }

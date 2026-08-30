@@ -7,8 +7,11 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.peaks.tracker.PeaksApplication
+import com.peaks.tracker.data.media.TrackMediaStore
+import com.peaks.tracker.data.media.TrackRecapVideoRenderer
 import com.peaks.tracker.data.model.Track
 import com.peaks.tracker.data.util.GpxExporter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,7 +20,9 @@ import java.io.File
 
 data class TrackingListState(
     val tracks: List<Track> = emptyList(),
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    /** Track id currently building a recap clip (for progress UI). */
+    val buildingRecap: String? = null
 )
 
 class TrackingViewModel(application: Application) : AndroidViewModel(application) {
@@ -83,5 +88,33 @@ class TrackingViewModel(application: Application) : AndroidViewModel(application
             loadTracks()
         }
         return true
+    }
+
+    /**
+     * Build the "recap" MP4 clip for [track] (native encoder) then produce a shareable
+     * FileProvider Uri. onResult(null) means it failed.
+     */
+    fun buildTrackRecap(track: Track, onResult: (Uri?) -> Unit) {
+        if (_state.value.buildingRecap != null) return
+        _state.value = _state.value.copy(buildingRecap = track.id)
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val output = TrackMediaStore.createRecapFile(ctx, track.id)
+            val ok = try {
+                TrackRecapVideoRenderer.render(ctx, track, output)
+            } catch (_: Exception) {
+                false
+            }
+            onResult(if (ok && output.exists()) {
+                try {
+                    FileProvider.getUriForFile(
+                        ctx,
+                        "${ctx.packageName}.fileprovider",
+                        output
+                    )
+                } catch (_: Exception) { null }
+            } else null)
+            _state.value = _state.value.copy(buildingRecap = null)
+        }
     }
 }

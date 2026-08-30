@@ -577,9 +577,10 @@
     <string name="track_camera_recording">در حال ضبط…</string>
     <string name="track_media_photos">عکس‌ها</string>
     <string name="track_media_videos">ویدیوها</string>
-    <string name="track_recap">کلیپ خلاصه</string>
-    <string name="track_recap_building">در حال ساخت کلیپ…</string>
-    <string name="track_recap_share">اشتراک کلیپ</string>
+    <string name="track_recap">ساخت کلیپ</string>
+        <string name="track_recap_building">در حال ساخت کلیپ…</string>
+        <string name="track_recap_share">اشتراک کلیپ</string>
+        <string name="track_recap_failed">ساخت کلیپ ناموفق بود</string>
     <string name="cell_network_unknown">نامشخص</string>
     <string name="cell_network_cellular">سلولی</string>
     <string name="fmt_altitude_m">ارتفاع: %1$d متر</string>
