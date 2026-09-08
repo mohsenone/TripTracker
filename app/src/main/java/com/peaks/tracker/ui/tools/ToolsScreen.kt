@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -162,10 +164,11 @@ fun ToolsScreen(
         }
     ) { padding ->
         when (page) {
-            ToolPage.HUB -> {
-                // Tools hub removed — all tools live in the map drawer menu.
-                LaunchedEffect(Unit) { onBack() }
-            }
+            ToolPage.HUB -> ToolsHub(
+                modifier = Modifier.padding(padding),
+                onOpen = { openPage(it) },
+                sosActive = state.sosActive
+            )
             ToolPage.COMPASS -> CompassPage(
                 modifier = Modifier.padding(padding),
                 state = state
@@ -506,6 +509,13 @@ private fun ToolsHub(
             onClick = { onOpen(ToolPage.SUN) }
         )
         ToolTile(
+            title = AppStrings.get(R.string.weather_title),
+            subtitle = AppStrings.get(R.string.checklist_check_weather),
+            icon = Icons.Filled.Cloud,
+            color = Color(0xFF0277BD),
+            onClick = { onOpen(ToolPage.WEATHER) }
+        )
+        ToolTile(
             title = AppStrings.get(R.string.t_fdef6a2cdcbd),
             subtitle = AppStrings.get(R.string.t_0d65b23de2f3),
             icon = Icons.Filled.Checklist,
@@ -585,8 +595,7 @@ private fun CompassPage(modifier: Modifier = Modifier, state: ToolsUiState) {
     ) {
         if (!state.hasCompass && !state.compass.hasSensor) {
             Text(AppStrings.get(R.string.t_abe7dc3d9d06), color = MaterialTheme.colorScheme.error)
-            return
-        }
+        } else {
         Spacer(Modifier.height(16.dp))
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(280.dp)) {
             CompassRoseCanvas(azimuth = azimuth)
@@ -648,6 +657,7 @@ private fun CompassPage(modifier: Modifier = Modifier, state: ToolsUiState) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+        }
     }
 }
 
@@ -726,8 +736,7 @@ private fun FlashlightPage(
     ) {
         if (!state.hasFlash) {
             Text(AppStrings.get(R.string.t_221f0aceef21), color = MaterialTheme.colorScheme.error)
-            return
-        }
+        } else {
         Icon(
             Icons.Filled.FlashlightOn,
             null,
@@ -789,6 +798,7 @@ private fun FlashlightPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+        }
     }
 }
 
@@ -1165,8 +1175,7 @@ private fun SunPage(modifier: Modifier = Modifier, state: ToolsUiState) {
         )
         if (sun == null) {
             CircularProgressIndicator()
-            return
-        }
+        } else {
         if (sun.isPolarDay) {
             Text(AppStrings.get(R.string.t_9dbf9315f160), color = MaterialTheme.colorScheme.primary)
         } else if (sun.isPolarNight) {
@@ -1191,6 +1200,7 @@ private fun SunPage(modifier: Modifier = Modifier, state: ToolsUiState) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
+        }
     }
 }
 
@@ -1523,12 +1533,16 @@ private fun SettingsSwitch(label: String, checked: Boolean, onChange: (Boolean) 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onChange(!checked) }
+            .toggleable(
+                value = checked,
+                onValueChange = onChange,
+                role = Role.Switch
+            )
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

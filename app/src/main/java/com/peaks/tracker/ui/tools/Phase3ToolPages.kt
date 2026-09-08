@@ -77,6 +77,7 @@ import com.peaks.tracker.data.lan.LanPeer
 import com.peaks.tracker.data.lan.LanUtils
 import com.peaks.tracker.data.lan.RemoteFile
 import com.peaks.tracker.data.lan.WalkieTalkieEngine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,8 +90,8 @@ import java.io.FileOutputStream
 fun WalkieTalkiePage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val discovery = remember { LanDiscovery(context, scope) }
-    val walkie = remember { WalkieTalkieEngine(scope) }
+    val discovery = rememberStartedLanDiscovery(scope)
+    val walkie = rememberStartedWalkieTalkie(scope)
 
     val peers by discovery.peers.collectAsState()
     val localIp by discovery.localIp.collectAsState()
@@ -112,16 +113,6 @@ fun WalkieTalkiePage(modifier: Modifier = Modifier) {
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { hasMic = it }
-
-    DisposableEffect(Unit) {
-        discovery.start()
-        walkie.start()
-        onDispose {
-            walkie.stopTalking()
-            walkie.stop()
-            discovery.stop()
-        }
-    }
 
     LaunchedEffect(selected) {
         walkie.setTarget(selected?.ip, selected?.walkiePort ?: LanUtils.WALKIE_PORT)
@@ -309,8 +300,8 @@ fun WalkieTalkiePage(modifier: Modifier = Modifier) {
 fun FileTransferPage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val discovery = remember { LanDiscovery(context, scope) }
-    val server = remember { FileShareServer(context, scope) }
+    val discovery = rememberStartedLanDiscovery(scope)
+    val server = rememberFileShareServer(scope)
 
     val peers by discovery.peers.collectAsState()
     val localIp by discovery.localIp.collectAsState()
@@ -327,13 +318,9 @@ fun FileTransferPage(modifier: Modifier = Modifier) {
     var manualIp by remember { mutableStateOf("") }
     var remotePin by remember { mutableStateOf("") }
 
-    DisposableEffect(Unit) {
-        discovery.start()
+    DisposableEffect(discovery, server) {
         server.refreshFileList()
-        onDispose {
-            server.stop()
-            discovery.stop()
-        }
+        onDispose { server.stop() }
     }
 
     val pickFile = rememberLauncherForActivityResult(
@@ -574,16 +561,10 @@ fun FileTransferPage(modifier: Modifier = Modifier) {
 
 @Composable
 fun LanHubInfoPage(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val discovery = remember { LanDiscovery(context, scope) }
+    val discovery = rememberStartedLanDiscovery(scope)
     val peers by discovery.peers.collectAsState()
     val localIp by discovery.localIp.collectAsState()
-
-    DisposableEffect(Unit) {
-        discovery.start()
-        onDispose { discovery.stop() }
-    }
 
     Column(
         modifier = modifier
@@ -618,6 +599,36 @@ fun LanHubInfoPage(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+@Composable
+private fun rememberStartedLanDiscovery(scope: CoroutineScope): LanDiscovery {
+    val appContext = LocalContext.current.applicationContext
+    val discovery = remember(appContext) { LanDiscovery(appContext, scope) }
+    DisposableEffect(discovery) {
+        discovery.start()
+        onDispose { discovery.stop() }
+    }
+    return discovery
+}
+
+@Composable
+private fun rememberStartedWalkieTalkie(scope: CoroutineScope): WalkieTalkieEngine {
+    val walkie = remember { WalkieTalkieEngine(scope) }
+    DisposableEffect(walkie) {
+        walkie.start()
+        onDispose {
+            walkie.stopTalking()
+            walkie.stop()
+        }
+    }
+    return walkie
+}
+
+@Composable
+private fun rememberFileShareServer(scope: CoroutineScope): FileShareServer {
+    val appContext = LocalContext.current.applicationContext
+    return remember(appContext) { FileShareServer(appContext, scope) }
 }
 
 private suspend fun copyUriToShare(context: Context, uri: Uri, shareDir: File): File? =
