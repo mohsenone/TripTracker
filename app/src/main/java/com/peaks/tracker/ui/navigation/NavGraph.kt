@@ -197,7 +197,7 @@ fun PeaksNavHost(
                 onNavigateToCommunity = {
                     navController.navigate(Routes.COMMUNITY) { launchSingleTop = true }
                 },
-                onNavigateToTools = { goTools(ToolPage.HUB) },
+                onNavigateToTools = { page -> goTools(page) },
                 onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) }
             )
         }

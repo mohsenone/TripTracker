@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -69,8 +72,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.peaks.tracker.data.sensors.HeartRateEstimator
 import com.peaks.tracker.data.sensors.SoundMeter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
 // ───────────────────────── Magnifier ─────────────────────────
@@ -152,62 +162,61 @@ private fun CameraZoomToolPage(
             Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) {
                 Text(AppStrings.get(R.string.t_cbdb42e08cb0))
             }
-            return
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .background(Color.Black, RoundedCornerShape(12.dp))
-        ) {
-            CameraPreview(
-                modifier = Modifier.fillMaxSize(),
-                nightMode = nightMode,
-                onCameraReady = { camera = it },
-                onError = { error = it }
-            )
-            // Crosshair for magnifier
+        } else {
             Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .size(48.dp)
-                    .background(Color.Transparent)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(Color.Black, RoundedCornerShape(12.dp))
             ) {
+                CameraPreview(
+                    modifier = Modifier.fillMaxSize(),
+                    nightMode = nightMode,
+                    onCameraReady = { camera = it },
+                    onError = { error = it }
+                )
+                // Crosshair for magnifier
                 Box(
                     Modifier
                         .align(Alignment.Center)
-                        .size(40.dp)
-                        .background(Color.White.copy(alpha = 0.15f), CircleShape)
-                )
-            }
-        }
-
-        error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.ZoomIn, null)
-            Spacer(Modifier.width(8.dp))
-            Text(AppStrings.get(R.string.fmt_zoom_pct, (zoom * 100).roundToInt()), modifier = Modifier.weight(1f))
-            if (camera?.cameraInfo?.hasFlashUnit() == true) {
-                IconButton(onClick = { torch = !torch }) {
-                    Icon(
-                        if (torch) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                        contentDescription = AppStrings.get(R.string.t_29279a74b90b),
-                        tint = if (torch) Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurface
+                        .size(48.dp)
+                        .background(Color.Transparent)
+                ) {
+                    Box(
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(40.dp)
+                            .background(Color.White.copy(alpha = 0.15f), CircleShape)
                     )
                 }
             }
+
+            error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.ZoomIn, null)
+                Spacer(Modifier.width(8.dp))
+                Text(AppStrings.get(R.string.fmt_zoom_pct, (zoom * 100).roundToInt()), modifier = Modifier.weight(1f))
+                if (camera?.cameraInfo?.hasFlashUnit() == true) {
+                    IconButton(onClick = { torch = !torch }) {
+                        Icon(
+                            if (torch) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                            contentDescription = AppStrings.get(R.string.t_29279a74b90b),
+                            tint = if (torch) Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            Slider(
+                value = zoom,
+                onValueChange = { zoom = it },
+                valueRange = 0f..1f,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-        Slider(
-            value = zoom,
-            onValueChange = { zoom = it },
-            valueRange = 0f..1f,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
@@ -295,9 +304,14 @@ fun CameraPreview(
 
         onDispose {
             bound = false
-            try {
-                ProcessCameraProvider.getInstance(context).get().unbindAll()
-            } catch (_: Exception) {
+            val scope = CoroutineScope(Dispatchers.Main.immediate)
+            scope.launch {
+                try {
+                    awaitCameraProvider(context).unbindAll()
+                } catch (_: Exception) {
+                } finally {
+                    scope.cancel()
+                }
             }
         }
     }
@@ -405,9 +419,7 @@ fun SoundMeterPage(modifier: Modifier = Modifier) {
             Button(onClick = { permLauncher.launch(Manifest.permission.RECORD_AUDIO) }) {
                 Text(AppStrings.get(R.string.t_6bfb260a2668))
             }
-            return
-        }
-
+        } else {
         Text(
             String.format("%.0f", db),
             style = MaterialTheme.typography.displayLarge,
@@ -458,6 +470,7 @@ fun SoundMeterPage(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 8.dp)
             )
+        }
         }
     }
 }
@@ -533,9 +546,7 @@ fun HeartRatePage(modifier: Modifier = Modifier) {
             Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) {
                 Text(AppStrings.get(R.string.t_cbdb42e08cb0))
             }
-            return
-        }
-
+        } else {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -615,6 +626,7 @@ fun HeartRatePage(modifier: Modifier = Modifier) {
         ) {
             Text(if (measuring) AppStrings.get(R.string.t_a11331e08b49) else AppStrings.get(R.string.fmt_start_measure, measureDurationSec))
         }
+        }
     }
 }
 
@@ -626,6 +638,9 @@ fun ScreenTorchPage(modifier: Modifier = Modifier) {
     var strobe by remember { mutableStateOf(false) }
     var flashOn by remember { mutableStateOf(true) }
     var hz by remember { mutableFloatStateOf(4f) }
+    var confirmStrobe by remember { mutableStateOf(false) }
+    val keepScreenOn = strobe
+    val view = LocalView.current
 
     val colors = listOf(
         Color.White to AppStrings.get(R.string.t_f62cc23e0153),
@@ -635,17 +650,23 @@ fun ScreenTorchPage(modifier: Modifier = Modifier) {
         Color(0xFF2979FF) to AppStrings.get(R.string.t_79f8323e9064)
     )
 
+    DisposableEffect(keepScreenOn) {
+        val previous = view.keepScreenOn
+        view.keepScreenOn = keepScreenOn
+        onDispose { view.keepScreenOn = previous }
+    }
+
     LaunchedEffect(strobe, hz) {
         if (!strobe) {
             flashOn = true
-            return@LaunchedEffect
-        }
-        val half = (500.0 / hz.coerceIn(1f, 12f)).toLong().coerceAtLeast(30L)
-        while (true) {
-            flashOn = true
-            delay(half)
-            flashOn = false
-            delay(half)
+        } else {
+            val half = (500.0 / hz.coerceIn(1f, 12f)).toLong().coerceAtLeast(30L)
+            while (true) {
+                flashOn = true
+                delay(half)
+                flashOn = false
+                delay(half)
+            }
         }
     }
 
@@ -687,7 +708,16 @@ fun ScreenTorchPage(modifier: Modifier = Modifier) {
                 enabled = strobe
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { strobe = !strobe }, modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = {
+                        if (strobe) {
+                            strobe = false
+                        } else {
+                            confirmStrobe = true
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(if (strobe) AppStrings.get(R.string.t_33f3513e139e) else AppStrings.get(R.string.t_34cad3f495f6))
                 }
                 OutlinedButton(
@@ -700,6 +730,34 @@ fun ScreenTorchPage(modifier: Modifier = Modifier) {
                     Text(AppStrings.get(R.string.t_b14512e064c8))
                 }
             }
+        }
+
+        if (confirmStrobe) {
+            AlertDialog(
+                onDismissRequest = { confirmStrobe = false },
+                title = { Text(AppStrings.get(R.string.t_7d129218c01b)) },
+                text = {
+                    Text(
+                        "هشدار حساسیت به نور: نور چشمک‌زن ممکن است در افراد مبتلا به صرع حساس به نور باعث تشنج شود.\n" +
+                            "Photosensitivity warning: flashing lights may trigger seizures in people with photosensitive epilepsy."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmStrobe = false
+                            strobe = true
+                        }
+                    ) {
+                        Text(stringResource(R.string.continue_btn))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmStrobe = false }) {
+                        Text(stringResource(R.string.download_action_cancel))
+                    }
+                }
+            )
         }
     }
 }
@@ -719,5 +777,23 @@ private fun Phase2Stat(title: String, value: String) {
             Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
+    }
+}
+
+private suspend fun awaitCameraProvider(context: android.content.Context): ProcessCameraProvider {
+    val future = ProcessCameraProvider.getInstance(context)
+    if (future.isDone) return future.get()
+    return suspendCancellableCoroutine { cont ->
+        future.addListener(
+            {
+                try {
+                    cont.resume(future.get())
+                } catch (e: Exception) {
+                    cont.resumeWithException(e)
+                }
+            },
+            ContextCompat.getMainExecutor(context)
+        )
+        cont.invokeOnCancellation { future.cancel(false) }
     }
 }
