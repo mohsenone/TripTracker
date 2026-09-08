@@ -115,8 +115,22 @@ def ensure_dirs() -> None:
 
 
 def load_or_create_jwt_secret() -> str:
-    """Use env secret, else reuse file secret, else generate + save."""
+    """Use env secret, else reuse file secret, else generate + save.
+
+    In production (PEAKS_ENV=production or ENV=production), a missing
+    PEAKS_JWT_SECRET is a hard error — auto-generated secrets rotate on
+    every restart, invalidating all issued tokens.
+    """
     env = os.environ.get("PEAKS_JWT_SECRET")
+    is_prod = (
+        os.environ.get("PEAKS_ENV", "").lower() == "production"
+        or os.environ.get("ENV", "").lower() == "production"
+    )
+    if not env and is_prod:
+        raise RuntimeError(
+            "PEAKS_JWT_SECRET must be set in production. "
+            "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
+        )
     if env:
         return env
     ensure_dirs()

@@ -160,7 +160,7 @@ class ResumableTileDownloader(
                                 for (fetchSrc in ordered) {
                                     coroutineContext.ensureActive()
                                     when (
-                                        val r = fetchAndStore(
+                                        val r = fetchWithRetry(
                                             fetchSource = fetchSrc,
                                             cacheSource = cacheSource,
                                             tileIndex = tileIndex,
@@ -313,6 +313,34 @@ class ResumableTileDownloader(
         val y = MapTileIndex.getY(tileIndex)
         val encoded = java.net.URLEncoder.encode(source.name(), "UTF-8")
         return "${base}tile/$encoded/$z/$x/$y"
+    }
+
+    /**
+     * Retry wrapper around [fetchAndStore] with exponential backoff.
+     * Attempts: 1s → 2s → 4s. On final failure, logs and returns [Fetch.Error].
+     */
+    private fun fetchWithRetry(
+        fetchSource: OnlineTileSourceBase,
+        cacheSource: OnlineTileSourceBase,
+        tileIndex: Long,
+        writer: SqlTileWriter
+    ): Fetch {
+        val maxAttempts = 3
+        val delays = longArrayOf(1000L, 2000L, 4000L)
+        var lastResult: Fetch = Fetch.Error("no attempts")
+        for (attempt in 0 until maxAttempts) {
+            lastResult = fetchAndStore(fetchSource, cacheSource, tileIndex, writer)
+            if (lastResult is Fetch.Ok || lastResult is Fetch.Skip) return lastResult
+            if (attempt < maxAttempts - 1) {
+                try {
+                    Thread.sleep(delays[attempt])
+                } catch (_: InterruptedException) {
+                    return lastResult
+                }
+            }
+        }
+        Log.w(TAG, "tile ${MapTileIndex.toString(tileIndex)} failed after $maxAttempts attempts: ${(lastResult as? Fetch.Error)?.message}")
+        return lastResult
     }
 
     /**
