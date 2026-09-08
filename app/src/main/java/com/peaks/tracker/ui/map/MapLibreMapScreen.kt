@@ -319,78 +319,76 @@ fun MapLibreMapScreen(
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B1C33))) {
-        AndroidView(
-            factory = {
-                mapView.getMapAsync { map ->
-                    mapRef = map
-                    cameraController.map = map
-                    // Pause follow-camera while user is manually panning/zooming.
-                    map.addOnCameraMoveStartedListener { reason ->
-                        if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
-                            userInteracting = true
-                            touchHandler.removeCallbacks(touchTimeout)
-                        }
-                    }
-                    map.addOnCameraIdleListener {
+        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize()) { mv ->
+            if (mapRef != null) return@AndroidView  // already set up — skip on recomposition
+            mv.getMapAsync { map ->
+                mapRef = map
+                cameraController.map = map
+                // Pause follow-camera while user is manually panning/zooming.
+                map.addOnCameraMoveStartedListener { reason ->
+                    if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                        userInteracting = true
                         touchHandler.removeCallbacks(touchTimeout)
-                        touchHandler.postDelayed(touchTimeout, 1000)
                     }
-                    val start = mapViewModel.uiState.value
-                    map.setStyle(Style.Builder().fromJson(MAP_STYLE_JSON)) {
-                        map.moveCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder()
-                                    .target(
-                                        LatLng(
-                                            if (start.gpsHasFix || start.userLat != 0.0) start.userLat
-                                            else 35.7219,
-                                            if (start.gpsHasFix || start.userLon != 0.0) start.userLon
-                                            else 51.3347
-                                        )
+                }
+                map.addOnCameraIdleListener {
+                    touchHandler.removeCallbacks(touchTimeout)
+                    touchHandler.postDelayed(touchTimeout, 1000)
+                }
+                val start = mapViewModel.uiState.value
+                map.setStyle(Style.Builder().fromJson(MAP_STYLE_JSON)) {
+                    map.moveCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder()
+                                .target(
+                                    LatLng(
+                                        if (start.gpsHasFix || start.userLat != 0.0) start.userLat
+                                        else 35.7219,
+                                        if (start.gpsHasFix || start.userLon != 0.0) start.userLon
+                                        else 51.3347
                                     )
-                                    .zoom(12.5)
-                                    .tilt(if (initialMode == MapViewMode.ORBIT_3D) 60.0 else 0.0)
-                                    .bearing(0.0)
-                                    .build()
+                                )
+                                .zoom(12.5)
+                                .tilt(if (initialMode == MapViewMode.ORBIT_3D) 60.0 else 0.0)
+                                .bearing(0.0)
+                                .build()
                         )
-                        ensurePeaksLayer(map, buildPeaksGeoJson(start.peaks))
-                        ensureTrackLayer(map)
-                        ensureUserLocLayer(map)
-                        ensureTapPointLayer(map)
-                        ensureLineLayer(map, "trails-line-layer", "trails-line", "#7E57C2", 3f)
-                        ensureLineLayer(map, "community-line-layer", "community-line", "#26A69A", 3f)
-                        ensureLineLayer(map, "route-line-layer", "route-line", "#00C853", 5f)
-                        ensureSearchLayer(map)
-                        styleReady = true
+                    )
+                    ensurePeaksLayer(map, buildPeaksGeoJson(start.peaks))
+                    ensureTrackLayer(map)
+                    ensureUserLocLayer(map)
+                    ensureTapPointLayer(map)
+                    ensureLineLayer(map, "trails-line-layer", "trails-line", "#7E57C2", 3f)
+                    ensureLineLayer(map, "community-line-layer", "community-line", "#26A69A", 3f)
+                    ensureLineLayer(map, "route-line-layer", "route-line", "#00C853", 5f)
+                    ensureSearchLayer(map)
+                    styleReady = true
 
-                        map.addOnMapClickListener { clickLatLng ->
-                            val style = map.getStyle() ?: return@addOnMapClickListener false
-                            val pixel = map.getProjection().toScreenLocation(clickLatLng)
-                            val hit = map.queryRenderedFeatures(pixel, "peaks-layer").firstOrNull()
-                            if (hit != null) {
-                                val idStr = hit.getStringProperty("id")
-                                val id = runCatching { idStr.toLong() }.getOrNull()
-                                val peak = id?.let { i ->
-                                    mapViewModel.uiState.value.peaks.firstOrNull { p -> p.id == i }
-                                }
-                                if (peak != null) {
-                                    mapViewModel.selectPeak(peak)
-                                    onNavigateToPeakInfo(peak)
-                                }
-                                true
-                            } else {
-                                mapViewModel.clearSelection()
-                                mapViewModel.onMapTap(clickLatLng.latitude, clickLatLng.longitude)
-                                scope.launch { onRouteToDestination(clickLatLng.latitude, clickLatLng.longitude) }
-                                true
+                    map.addOnMapClickListener { clickLatLng ->
+                        val style = map.getStyle() ?: return@addOnMapClickListener false
+                        val pixel = map.getProjection().toScreenLocation(clickLatLng)
+                        val hit = map.queryRenderedFeatures(pixel, "peaks-layer").firstOrNull()
+                        if (hit != null) {
+                            val idStr = hit.getStringProperty("id")
+                            val id = runCatching { idStr.toLong() }.getOrNull()
+                            val peak = id?.let { i ->
+                                mapViewModel.uiState.value.peaks.firstOrNull { p -> p.id == i }
                             }
+                            if (peak != null) {
+                                mapViewModel.selectPeak(peak)
+                                onNavigateToPeakInfo(peak)
+                            }
+                            true
+                        } else {
+                            mapViewModel.clearSelection()
+                            mapViewModel.onMapTap(clickLatLng.latitude, clickLatLng.longitude)
+                            scope.launch { onRouteToDestination(clickLatLng.latitude, clickLatLng.longitude) }
+                            true
                         }
                     }
                 }
-                mapView
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+            }
+        }
 
         onBack?.let { back ->
             FilledIconButton(
