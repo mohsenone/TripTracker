@@ -61,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.peaks.tracker.R
@@ -91,6 +92,8 @@ fun MapNavOverlays(
     onSwitchBasemap: (Int) -> Unit,
     onRouteToHere: (Double, Double) -> Unit,
     onCloseTap: () -> Unit,
+    /** Space kept clear at the bottom for the menu / record controls. */
+    bottomReserve: Dp = 72.dp,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -103,7 +106,7 @@ fun MapNavOverlays(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 8.dp)
+                .padding(top = 8.dp, start = 64.dp, end = 64.dp)
         )
 
         // Tapped point card with "Route to here" button
@@ -117,7 +120,7 @@ fun MapNavOverlays(
                 onClose = onCloseTap,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 72.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = bottomReserve)
             )
         }
 
@@ -127,7 +130,7 @@ fun MapNavOverlays(
                 gps = gps,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = 16.dp)
+                    .padding(start = 12.dp, end = 8.dp, bottom = bottomReserve)
             )
         }
     }

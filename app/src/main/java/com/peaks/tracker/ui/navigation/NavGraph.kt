@@ -1,9 +1,34 @@
 package com.peaks.tracker.ui.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.peaks.tracker.R
+import com.peaks.tracker.ui.ads.AdConfig
+import com.peaks.tracker.ui.ads.AdiveryBanner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -77,6 +102,23 @@ fun PeaksNavHost(
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentEntry?.destination?.route
+    // Peak detail and sky keep a back button and no bar. Every other screen
+    // shows the bar so those features stay one tap away.
+    val showBottomBar = currentRoute != null &&
+        currentRoute != Routes.SKY_EVENTS &&
+        !currentRoute.startsWith("peak_info")
+
+    fun navigateTop(route: String) {
+        navController.navigate(route) {
+            // Keep the map under every tab so Back returns there, and don't
+            // pile up a new copy of a tab the user already opened.
+            popUpTo(Routes.MAP) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     fun goTools(page: ToolPage = ToolPage.HUB) {
         val dest = when (page) {
@@ -84,15 +126,83 @@ fun PeaksNavHost(
             ToolPage.HUB -> Routes.TOOLS
             else -> Routes.tools(page)
         }
-        navController.navigate(dest) {
-            launchSingleTop = true
+        navigateTop(dest)
+    }
+
+    fun openSky() {
+        navController.navigate(Routes.SKY_EVENTS) { launchSingleTop = true }
+    }
+
+    fun tabSelected(tab: String): Boolean {
+        val route = currentRoute ?: return false
+        return when (tab) {
+            Routes.MAP -> route == Routes.MAP || route.startsWith("terrain_3d/")
+            Routes.TOOLS -> route == Routes.TOOLS ||
+                route == Routes.TOOLS_OFFLINE ||
+                route.startsWith("tools/")
+            else -> route == tab
         }
     }
 
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        // The bar below owns the navigation-bar inset. Screens must not add it again.
+        contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
+        bottomBar = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .navigationBarsPadding()
+            ) {
+                if (showBottomBar) {
+                    NavigationBar(
+                        windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        NavigationBarItem(
+                            selected = tabSelected(Routes.MAP),
+                            onClick = { navigateTop(Routes.MAP) },
+                            icon = { Icon(Icons.Filled.Map, contentDescription = null) },
+                            label = { Text(stringResource(R.string.map), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            alwaysShowLabel = true
+                        )
+                        NavigationBarItem(
+                            selected = tabSelected(Routes.TRACKS),
+                            onClick = { navigateTop(Routes.TRACKS) },
+                            icon = { Icon(Icons.Filled.Timeline, contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_tracks), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            alwaysShowLabel = true
+                        )
+                        NavigationBarItem(
+                            selected = tabSelected(Routes.COMMUNITY),
+                            onClick = { navigateTop(Routes.COMMUNITY) },
+                            icon = { Icon(Icons.Filled.Group, contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_community), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            alwaysShowLabel = true
+                        )
+                        NavigationBarItem(
+                            selected = tabSelected(Routes.TOOLS),
+                            onClick = { navigateTop(Routes.TOOLS) },
+                            icon = { Icon(Icons.Filled.Build, contentDescription = null) },
+                            label = { Text(stringResource(R.string.tools), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            alwaysShowLabel = true
+                        )
+                    }
+                }
+                if (AdConfig.isBannerConfigured) {
+                    AdiveryBanner(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    ) { shellPadding ->
     NavHost(
         navController = navController,
         startDestination = Routes.MAP,
-        modifier = modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(shellPadding)
     ) {
         composable(Routes.MAP) { backStackEntry ->
             val applyTrackId by backStackEntry.savedStateHandle
@@ -117,16 +227,8 @@ fun PeaksNavHost(
                 onNavigateToPeakInfo = { peak ->
                     navController.navigate(Routes.peakInfo(peak))
                 },
-                onNavigateToTracks = {
-                    navController.navigate(Routes.TRACKS) {
-                        launchSingleTop = true
-                    }
-                },
-                onNavigateToCommunity = {
-                    navController.navigate(Routes.COMMUNITY) {
-                        launchSingleTop = true
-                    }
-                },
+                onNavigateToTracks = { navigateTop(Routes.TRACKS) },
+                onNavigateToCommunity = { navigateTop(Routes.COMMUNITY) },
                 onNavigateToTools = { page -> goTools(page) },
                 onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) },
                 onNavigateToTerrain3D = { lat, lon ->
@@ -134,11 +236,7 @@ fun PeaksNavHost(
                         launchSingleTop = true
                     }
                 },
-                onNavigateToSkyEvents = {
-                    navController.navigate(Routes.SKY_EVENTS) {
-                        launchSingleTop = true
-                    }
-                }
+                onNavigateToSkyEvents = { openSky() }
             )
         }
 
@@ -191,14 +289,14 @@ fun PeaksNavHost(
                 mapViewModel = mapViewModel,
                 initialMode = MapViewMode.ORBIT_3D,
                 onBack = { navController.popBackStack() },
-                onNavigateToTracks = {
-                    navController.navigate(Routes.TRACKS) { launchSingleTop = true }
+                onNavigateToPeakInfo = { peak ->
+                    navController.navigate(Routes.peakInfo(peak))
                 },
-                onNavigateToCommunity = {
-                    navController.navigate(Routes.COMMUNITY) { launchSingleTop = true }
-                },
+                onNavigateToTracks = { navigateTop(Routes.TRACKS) },
+                onNavigateToCommunity = { navigateTop(Routes.COMMUNITY) },
                 onNavigateToTools = { page -> goTools(page) },
-                onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) }
+                onNavigateToOfflineMaps = { goTools(ToolPage.OFFLINE_MAPS) },
+                onNavigateToSkyEvents = { openSky() }
             )
         }
 
@@ -234,6 +332,7 @@ fun PeaksNavHost(
                 onWidgetSpeed = onWidgetSpeed,
                 onWidgetCorner = onWidgetCorner,
                 onRestartTour = onRestartTour,
+                onOpenSky = { openSky() },
                 initialPage = ToolPage.HUB
             )
         }
@@ -265,6 +364,7 @@ fun PeaksNavHost(
                 onWidgetSpeed = onWidgetSpeed,
                 onWidgetCorner = onWidgetCorner,
                 onRestartTour = onRestartTour,
+                onOpenSky = { openSky() },
                 initialPage = page
             )
         }
@@ -289,8 +389,10 @@ fun PeaksNavHost(
                 onWidgetSpeed = onWidgetSpeed,
                 onWidgetCorner = onWidgetCorner,
                 onRestartTour = onRestartTour,
+                onOpenSky = { openSky() },
                 initialPage = ToolPage.OFFLINE_MAPS
             )
         }
+    }
     }
 }

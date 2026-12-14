@@ -42,6 +42,7 @@ fun PeakInfoScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.ime,
         topBar = {
             PeakTopBar(
                 title = peak.name ?: AppStrings.get(R.string.t_d00f4d516d76),

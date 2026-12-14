@@ -5,15 +5,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -22,8 +15,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.peaks.tracker.data.util.LocaleHelper
 import com.peaks.tracker.ui.i18n.AppStrings
-import com.peaks.tracker.ui.ads.AdConfig
-import com.peaks.tracker.ui.ads.AdiveryBanner
 import com.peaks.tracker.ui.navigation.PeaksNavHost
 import com.peaks.tracker.ui.onboarding.OnboardingScreen
 import com.peaks.tracker.ui.theme.PeaksTrackerTheme
@@ -61,45 +52,35 @@ class MainActivity : ComponentActivity() {
                     color = Color.Transparent
                 ) {
                     Box(Modifier.fillMaxSize()) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            PeaksNavHost(
-                                themeMode = themeMode,
-                                onThemeChange = themeViewModel::setThemeMode,
-                                onCycleTheme = themeViewModel::cycleTheme,
-                                colorPalette = colorPalette,
-                                onColorPaletteChange = themeViewModel::setColorPalette,
-                                language = language,
-                                onLanguageChange = { lang ->
-                                    themeViewModel.setLanguage(lang)
-                                    // Re-bind AppStrings to the new locale BEFORE recreate
-                                    // (applicationContext alone would keep the old language).
-                                    AppStrings.setLanguage(this@MainActivity, lang)
-                                    recreate()
-                                },
-                                widgetMyLocation = widgetMyLocation,
-                                widgetCompass = widgetCompass,
-                                widgetAltitude = widgetAltitude,
-                                widgetSpeed = widgetSpeed,
-                                widgetCorner = widgetCorner,
-                                onWidgetMyLocation = themeViewModel::setWidgetMyLocation,
-                                onWidgetCompass = themeViewModel::setWidgetCompass,
-                                onWidgetAltitude = themeViewModel::setWidgetAltitude,
-                                onWidgetSpeed = themeViewModel::setWidgetSpeed,
-                                onWidgetCorner = themeViewModel::setWidgetCorner,
-                                onRestartTour = themeViewModel::restartOnboarding,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            )
-                            if (AdConfig.isBannerConfigured) {
-                                AdiveryBanner(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .windowInsetsPadding(WindowInsets.navigationBars)
-                                )
-                            }
-                        }
+                        // Insets and the bottom bar live in PeaksNavHost so every
+                        // screen, including the map menu, sits above the system nav.
+                        PeaksNavHost(
+                            themeMode = themeMode,
+                            onThemeChange = themeViewModel::setThemeMode,
+                            onCycleTheme = themeViewModel::cycleTheme,
+                            colorPalette = colorPalette,
+                            onColorPaletteChange = themeViewModel::setColorPalette,
+                            language = language,
+                            onLanguageChange = { lang ->
+                                themeViewModel.setLanguage(lang)
+                                // Re-bind AppStrings to the new locale BEFORE recreate
+                                // (applicationContext alone would keep the old language).
+                                AppStrings.setLanguage(this@MainActivity, lang)
+                                recreate()
+                            },
+                            widgetMyLocation = widgetMyLocation,
+                            widgetCompass = widgetCompass,
+                            widgetAltitude = widgetAltitude,
+                            widgetSpeed = widgetSpeed,
+                            widgetCorner = widgetCorner,
+                            onWidgetMyLocation = themeViewModel::setWidgetMyLocation,
+                            onWidgetCompass = themeViewModel::setWidgetCompass,
+                            onWidgetAltitude = themeViewModel::setWidgetAltitude,
+                            onWidgetSpeed = themeViewModel::setWidgetSpeed,
+                            onWidgetCorner = themeViewModel::setWidgetCorner,
+                            onRestartTour = themeViewModel::restartOnboarding,
+                            modifier = Modifier.fillMaxSize()
+                        )
                         if (!onboardingDone) {
                             OnboardingScreen(
                                 onFinished = { themeViewModel.completeOnboarding() }

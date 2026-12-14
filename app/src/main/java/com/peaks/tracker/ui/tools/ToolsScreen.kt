@@ -86,6 +86,8 @@ fun ToolsScreen(
     onWidgetSpeed: (Boolean) -> Unit = {},
     onWidgetCorner: (String) -> Unit = {},
     onRestartTour: () -> Unit = {},
+    /** Sky events live outside the tool pages; the hub still links them. */
+    onOpenSky: () -> Unit = {},
     /** Open directly on a sub-page (e.g. offline maps from map hamburger). */
     initialPage: ToolPage = ToolPage.HUB,
     viewModel: ToolsViewModel = viewModel()
@@ -126,6 +128,8 @@ fun ToolsScreen(
     }
 
     Scaffold(
+        // Keyboard only. Status bar is the top bar; navigation bar is the app shell.
+        contentWindowInsets = WindowInsets.ime,
         topBar = {
             PeakTopBar(
                 title = when (page) {
@@ -167,6 +171,7 @@ fun ToolsScreen(
             ToolPage.HUB -> ToolsHub(
                 modifier = Modifier.padding(padding),
                 onOpen = { openPage(it) },
+                onOpenSky = onOpenSky,
                 sosActive = state.sosActive
             )
             ToolPage.COMPASS -> CompassPage(
@@ -329,6 +334,7 @@ fun ToolsScreen(
 private fun ToolsHub(
     modifier: Modifier = Modifier,
     onOpen: (ToolPage) -> Unit,
+    onOpenSky: () -> Unit,
     sosActive: Boolean
 ) {
     Column(
@@ -516,6 +522,13 @@ private fun ToolsHub(
             onClick = { onOpen(ToolPage.WEATHER) }
         )
         ToolTile(
+            title = AppStrings.get(R.string.sky_events),
+            subtitle = AppStrings.get(R.string.sky_events_sub),
+            icon = Icons.Filled.Star,
+            color = Color(0xFF3949AB),
+            onClick = onOpenSky
+        )
+        ToolTile(
             title = AppStrings.get(R.string.t_fdef6a2cdcbd),
             subtitle = AppStrings.get(R.string.t_0d65b23de2f3),
             icon = Icons.Filled.Checklist,
@@ -550,6 +563,7 @@ private fun ToolsHub(
             color = MaterialTheme.colorScheme.primary,
             onClick = { onOpen(ToolPage.SETTINGS) }
         )
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -620,36 +634,34 @@ private fun CompassPage(modifier: Modifier = Modifier, state: ToolsUiState) {
         }
         Text(accLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
-        AssistChip(
-            onClick = {},
-            label = {
-                Text(
-                    if (state.gpsHasFix) {
-                        val prov = when (state.locationProvider.lowercase()) {
-                            "gps" -> AppStrings.get(R.string.loc_provider_gps)
-                            "fused" -> AppStrings.get(R.string.loc_provider_fused)
-                            "network" -> AppStrings.get(R.string.loc_provider_network)
-                            "passive" -> AppStrings.get(R.string.loc_provider_passive)
-                            "last" -> AppStrings.get(R.string.loc_provider_last)
-                            else -> state.locationProvider
-                        }
-                        AppStrings.get(
-                            R.string.fmt_location_provider_acc,
-                            prov,
-                            state.gpsAccuracy.toInt()
-                        )
-                    } else {
-                        AppStrings.get(R.string.t_6d6e33eaf894)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (state.gpsHasFix) Icons.Filled.GpsFixed else Icons.Filled.GpsNotFixed,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (state.gpsHasFix) {
+                    val prov = when (state.locationProvider.lowercase()) {
+                        "gps" -> AppStrings.get(R.string.loc_provider_gps)
+                        "fused" -> AppStrings.get(R.string.loc_provider_fused)
+                        "network" -> AppStrings.get(R.string.loc_provider_network)
+                        "passive" -> AppStrings.get(R.string.loc_provider_passive)
+                        "last" -> AppStrings.get(R.string.loc_provider_last)
+                        else -> state.locationProvider
                     }
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    if (state.gpsHasFix) Icons.Filled.GpsFixed else Icons.Filled.GpsNotFixed,
-                    null
-                )
-            }
-        )
+                    AppStrings.get(
+                        R.string.fmt_location_provider_acc,
+                        prov,
+                        state.gpsAccuracy.toInt()
+                    )
+                } else {
+                    AppStrings.get(R.string.t_6d6e33eaf894)
+                },
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             AppStrings.get(R.string.t_fac95596d2f6),

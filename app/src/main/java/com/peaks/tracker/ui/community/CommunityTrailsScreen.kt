@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,7 +41,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -115,6 +118,7 @@ fun CommunityTrailsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.ime,
         topBar = {
             PeakTopBar(
                 title = AppStrings.get(R.string.community_trails),
@@ -356,34 +360,29 @@ private fun TrailCard(trail: CommunityTrail, onClick: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FlowStats(trail: CommunityTrail) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        AssistChip(
-            onClick = {},
-            label = { Text(difficultyLabel(trail.difficulty)) },
-            leadingIcon = { Icon(Icons.Filled.Terrain, null, Modifier.size(16.dp)) }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        InfoChip(difficultyLabel(trail.difficulty))
+        InfoChip("${formatKm(trail.distance_m)} · +${trail.elev_gain_m.toInt()} m")
+        InfoChip("${activityLabel(trail.activity)} · ❤ ${trail.likes_count}")
+        trail.distance_from_me_m?.let { d -> InfoChip(formatAway(d)) }
+    }
+}
+
+@Composable
+private fun InfoChip(text: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer
         )
-        AssistChip(
-            onClick = {},
-            label = {
-                Text(
-                    "${formatKm(trail.distance_m)} · +${trail.elev_gain_m.toInt()} m"
-                )
-            }
-        )
-        AssistChip(
-            onClick = {},
-            label = {
-                Text(
-                    "${activityLabel(trail.activity)} · ❤ ${trail.likes_count}"
-                )
-            }
-        )
-        trail.distance_from_me_m?.let { d ->
-            AssistChip(
-                onClick = {},
-                label = { Text(formatAway(d)) }
-            )
-        }
     }
 }
 
@@ -439,6 +438,7 @@ private fun TrailDetailDialog(
                 Modifier
                     .fillMaxWidth()
                     .height(420.dp)
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -590,7 +590,7 @@ private fun AuthDialog(
             )
         },
         text = {
-            Column {
+            Column(Modifier.imePadding()) {
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },

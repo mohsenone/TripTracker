@@ -742,4 +742,12 @@
     <string name="wx_wind_strong">باد شدید</string>
     <string name="wx_wind_gale">طوفانی</string>
 
+    <string name="recording_now">در حال ضبط مسیر</string>
+    <string name="nav_tracks">مسیرها</string>
+    <string name="nav_community">انجمن</string>
+    <string name="nav_menu">منو</string>
+    <string name="sky_events">رویدادهای نجومی</string>
+    <string name="sky_events_sub">شهاب‌باران، سیاره‌ها و گرفت‌ها</string>
+    <string name="offline_maps">نقشه‌های آفلاین</string>
+
 </resources>

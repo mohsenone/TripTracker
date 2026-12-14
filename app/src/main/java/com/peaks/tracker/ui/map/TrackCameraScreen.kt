@@ -176,7 +176,7 @@ fun TrackCameraScreen(
 
         lastPhoto?.let { path ->
             Box(
-                Modifier.align(Alignment.TopEnd).padding(16.dp).size(80.dp)
+                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp).size(80.dp)
                     .clip(CircleShape).background(Color.White.copy(alpha = 0.15f))
                     .clickable { lastPhoto = null }
             ) {
@@ -190,7 +190,11 @@ fun TrackCameraScreen(
         }
 
         Row(
-            Modifier.fillMaxWidth().padding(top = 32.dp, start = 16.dp, end = 16.dp),
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 8.dp, start = 16.dp, end = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -198,11 +202,16 @@ fun TrackCameraScreen(
             IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White) }
         }
 
-        Column(Modifier.fillMaxWidth().padding(bottom = 48.dp, start = 16.dp, end = 16.dp)) {
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
+        ) {
             // Photo / Video mode toggle
             Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.Center) {
                 Card(
-                    modifier = Modifier.fillMaxWidth(0.45f).padding(end = 4.dp).height(44.dp),
+                    modifier = Modifier.fillMaxWidth(0.45f).padding(end = 4.dp).height(48.dp),
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = if (modePhoto) Color.White.copy(alpha = 0.3f) else Color.Transparent),
                     onClick = { if (recording == null) { modePhoto = true } }
@@ -213,7 +222,7 @@ fun TrackCameraScreen(
                     }
                 }
                 Card(
-                    modifier = Modifier.fillMaxWidth(0.45f).padding(start = 4.dp).height(44.dp),
+                    modifier = Modifier.fillMaxWidth(0.45f).padding(start = 4.dp).height(48.dp),
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = if (!modePhoto) Color.White.copy(alpha = 0.3f) else Color.Transparent),
                     onClick = { if (recording == null) { modePhoto = false } }

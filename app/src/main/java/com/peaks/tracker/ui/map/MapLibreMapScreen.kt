@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,6 +63,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.zIndex
+import com.peaks.tracker.R
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -155,6 +159,7 @@ fun MapLibreMapScreen(
         Runnable { userInteracting = false }
     }
     var showMenu by remember { mutableStateOf(false) }
+    var showCamera by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val uiState by mapViewModel.uiState.collectAsStateWithLifecycle()
@@ -396,7 +401,8 @@ fun MapLibreMapScreen(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(12.dp),
+                    .padding(12.dp)
+                    .size(48.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                     contentColor = MaterialTheme.colorScheme.onSurface
@@ -406,183 +412,44 @@ fun MapLibreMapScreen(
             }
         }
 
-        // My location + app menu (top-end column).
-        Column(
-            Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilledIconButton(
-                onClick = {
-                    val map = mapRef ?: return@FilledIconButton
-                    val loc = if (gps.gpsHasFix) gps.userLat to gps.userLon
-                    else currentLocation(context)
-                    if (loc != null) {
-                        if (uiState.viewMode == MapViewMode.FOLLOW_NAV) {
-                            followCamera(map, loc.first, loc.second, effectiveHeading(gps))
-                        } else {
-                            map.animateCamera(
-                                CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder()
-                                        .target(LatLng(loc.first, loc.second))
-                                        .zoom(13.5)
-                                        .tilt(if (uiState.viewMode == MapViewMode.ORBIT_3D) 60.0 else 0.0)
-                                        .build()
-                                )
-                            )
-                        }
-                    }
-                },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-            ) {
-                Icon(Icons.Filled.MyLocation, contentDescription = "My location")
-            }
-            FilledIconButton(
-                onClick = { showMenu = true },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-            ) {
-                Icon(Icons.Filled.Menu, contentDescription = "منو")
-            }
-        }
-
-        // Record track button (bottom-end).
+        // My location stays top-end, clear of the basemap card (that card is inset).
         FilledIconButton(
             onClick = {
-                if (activeTrack == null) {
-                    if (ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.ACCESS_FINE_LOCATION
-                        ) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                val map = mapRef ?: return@FilledIconButton
+                val loc = if (gps.gpsHasFix) gps.userLat to gps.userLon
+                else currentLocation(context)
+                if (loc != null) {
+                    if (uiState.viewMode == MapViewMode.FOLLOW_NAV) {
+                        followCamera(map, loc.first, loc.second, effectiveHeading(gps))
                     } else {
-                        mapViewModel.startTracking()
+                        map.animateCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                CameraPosition.Builder()
+                                    .target(LatLng(loc.first, loc.second))
+                                    .zoom(13.5)
+                                    .tilt(if (uiState.viewMode == MapViewMode.ORBIT_3D) 60.0 else 0.0)
+                                    .build()
+                            )
+                        )
                     }
-                } else {
-                    mapViewModel.stopTracking()
                 }
             },
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(12.dp)
+                .size(48.dp),
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = if (activeTrack == null) Color(0xFFE53935) else Color(0xFFC62828),
-                contentColor = Color.White
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                contentColor = MaterialTheme.colorScheme.onSurface
             )
         ) {
-            Icon(
-                if (activeTrack == null) Icons.Filled.FiberManualRecord else Icons.Filled.Stop,
-                contentDescription = if (activeTrack == null) "شروع ضبط" else "توقف ضبط"
-            )
+            Icon(Icons.Filled.MyLocation, contentDescription = stringResource(R.string.widget_my_location))
         }
 
-        // Recording strip (bottom-center).
-        var showCamera by remember { mutableStateOf(false) }
+        val bottomReserve = if (activeTrack != null && !showCamera) 160.dp else 76.dp
 
-        if (activeTrack != null && !showCamera) {
-            Card(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Filled.FiberManualRecord,
-                        contentDescription = null,
-                        tint = Color(0xFFE53935),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "در حال ضبط مسیر",
-                            color = Color(0xFFE53935),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            maxLines = 1
-                        )
-                        activeTrack?.let { t ->
-                            Text(
-                                buildString {
-                                    append(GeoUtils.formatDistance(t.distance))
-                                    append(" · ")
-                                    append(t.waypoints.size)
-                                    append(" نقطه")
-                                    if (t.elevationGain > 0) {
-                                        append(" · +")
-                                        append(t.elevationGain.toInt())
-                                        append('m')
-                                    }
-                                },
-                                fontSize = 10.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    FilledIconButton(
-                        onClick = { showCamera = true },
-                        modifier = Modifier.padding(start = 8.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.PhotoCamera,
-                            contentDescription = "دوربین",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = { mapViewModel.stopTracking() },
-                        colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                            containerColor = Color(0xFFC62828),
-                            contentColor = Color.White
-                        ),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 8.dp, vertical = 4.dp
-                        ),
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Stop,
-                            contentDescription = "توقف ضبط",
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Camera overlay
-        val cameraTrack = activeTrack
-        if (showCamera && cameraTrack != null) {
-            TrackCameraScreen(
-                trackId = cameraTrack.id,
-                onPhotoCaptured = { path ->
-                    mapViewModel.addTrackMedia(com.peaks.tracker.data.model.TrackMediaType.PHOTO, path)
-                },
-                onVideoCaptured = { path ->
-                    mapViewModel.addTrackMedia(com.peaks.tracker.data.model.TrackMediaType.VIDEO, path)
-                },
-                onClose = { showCamera = false }
-            )
-        }
-
-        
-        // New navigation overlays: view-mode, nav-profile, route-to-here, speed/altitude gauges
+        // Drawn before the menu so the menu stays on top of gauges and the basemap card.
         MapNavOverlays(
             mapViewModel = mapViewModel,
             gps = gps,
@@ -593,8 +460,150 @@ fun MapLibreMapScreen(
                 switchBasemap(mapRef, idx)
             },
             onRouteToHere = { lat, lon -> scope.launch { mapViewModel.navigateTo(lat, lon) } },
-            onCloseTap = { mapViewModel.clearTappedPoint() }
+            onCloseTap = { mapViewModel.clearTappedPoint() },
+            bottomReserve = bottomReserve
         )
+
+        // Menu is the entry to every feature. It sits above the app bottom bar
+        // (this Box is already padded by the shell) and is composed last so the
+        // full-width top card cannot cover it.
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .zIndex(2f)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (activeTrack != null && !showCamera) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.FiberManualRecord,
+                            contentDescription = null,
+                            tint = Color(0xFFE53935),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.recording_now),
+                                color = Color(0xFFE53935),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1
+                            )
+                            activeTrack?.let { t ->
+                                Text(
+                                    buildString {
+                                        append(GeoUtils.formatDistance(t.distance))
+                                        append(" · ")
+                                        append(t.waypoints.size)
+                                        if (t.elevationGain > 0) {
+                                            append(" · +")
+                                            append(t.elevationGain.toInt())
+                                            append('m')
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        FilledIconButton(
+                            onClick = { showCamera = true },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.PhotoCamera,
+                                contentDescription = stringResource(R.string.cat_camera),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { mapViewModel.stopTracking() },
+                            colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color(0xFFC62828),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Stop,
+                                contentDescription = stringResource(R.string.stop_tracking)
+                            )
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledIconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.nav_menu))
+                }
+                FilledIconButton(
+                    onClick = {
+                        if (activeTrack == null) {
+                            if (ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.ACCESS_FINE_LOCATION
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                            } else {
+                                mapViewModel.startTracking()
+                            }
+                        } else {
+                            mapViewModel.stopTracking()
+                        }
+                    },
+                    modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (activeTrack == null) Color(0xFFE53935) else Color(0xFFC62828),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        if (activeTrack == null) Icons.Filled.FiberManualRecord else Icons.Filled.Stop,
+                        contentDescription = stringResource(
+                            if (activeTrack == null) R.string.start_tracking else R.string.stop_tracking
+                        )
+                    )
+                }
+            }
+        }
+
+        val cameraTrack = activeTrack
+        if (showCamera && cameraTrack != null) {
+            Box(Modifier.fillMaxSize().zIndex(3f)) {
+                TrackCameraScreen(
+                    trackId = cameraTrack.id,
+                    onPhotoCaptured = { path ->
+                        mapViewModel.addTrackMedia(com.peaks.tracker.data.model.TrackMediaType.PHOTO, path)
+                    },
+                    onVideoCaptured = { path ->
+                        mapViewModel.addTrackMedia(com.peaks.tracker.data.model.TrackMediaType.VIDEO, path)
+                    },
+                    onClose = { showCamera = false }
+                )
+            }
+        }
     }
 
     if (showMenu) {
@@ -602,27 +611,27 @@ fun MapLibreMapScreen(
             onDismissRequest = { showMenu = false },
             sheetState = sheetState
         ) {
-            MenuRow(Icons.Filled.Timeline, "مسیرهای من") {
+            MenuRow(Icons.Filled.Timeline, stringResource(R.string.saved_tracks)) {
                 onNavigateToTracks()
                 showMenu = false
             }
             HorizontalDivider()
-            MenuRow(Icons.Filled.Group, "انجمن") {
+            MenuRow(Icons.Filled.Group, stringResource(R.string.community_trails)) {
                 onNavigateToCommunity()
                 showMenu = false
             }
             HorizontalDivider()
-            MenuRow(Icons.Filled.Build, "ابزارها") {
+            MenuRow(Icons.Filled.Build, stringResource(R.string.tools)) {
                 onNavigateToTools(ToolPage.HUB)
                 showMenu = false
             }
             HorizontalDivider()
-            MenuRow(Icons.Filled.Download, "نقشههای آفلاین") {
+            MenuRow(Icons.Filled.Download, stringResource(R.string.offline_maps)) {
                 onNavigateToOfflineMaps()
                 showMenu = false
             }
             HorizontalDivider()
-            MenuRow(Icons.Filled.Star, "رویدادهای نجومی") {
+            MenuRow(Icons.Filled.Star, stringResource(R.string.sky_events)) {
                 onNavigateToSkyEvents()
                 showMenu = false
             }
@@ -640,8 +649,9 @@ private fun MenuRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

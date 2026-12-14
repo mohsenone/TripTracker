@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,6 +60,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.zIndex
+import com.peaks.tracker.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -255,8 +260,9 @@ fun Terrain3DScreen(
             Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(top = 8.dp, start = 64.dp, end = 64.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
         ) {
             BASE_CHOICES.forEach { (label, idx) ->
                 FilterChip(
@@ -275,7 +281,8 @@ fun Terrain3DScreen(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
-                .padding(12.dp),
+                .padding(12.dp)
+                .size(48.dp),
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -284,85 +291,43 @@ fun Terrain3DScreen(
             Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
         }
 
-        // My location + app menu (top-end column).
-        Column(
-            Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilledIconButton(
-                onClick = {
-                    val map = mapRef[0] ?: return@FilledIconButton
-                    val loc = if (gps.gpsHasFix) gps.userLat to gps.userLon
-                    else currentLocation(context)
-                    if (loc != null) {
-                        map.animateCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder()
-                                    .target(LatLng(loc.first, loc.second))
-                                    .zoom(13.5)
-                                    .tilt(60.0)
-                                    .build()
-                            )
-                        )
-                    }
-                },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-            ) {
-                Icon(Icons.Filled.MyLocation, contentDescription = "My location")
-            }
-            FilledIconButton(
-                onClick = { showMenu = true },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-            ) {
-                Icon(Icons.Filled.Menu, contentDescription = "منو")
-            }
-        }
-
-        // Record track button (bottom-end).
         FilledIconButton(
             onClick = {
-                if (activeTrack == null) {
-                    if (ContextCompat.checkSelfPermission(
-                            context, Manifest.permission.ACCESS_FINE_LOCATION
-                        ) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                    } else {
-                        mapViewModel.startTracking()
-                    }
-                } else {
-                    mapViewModel.stopTracking()
+                val map = mapRef[0] ?: return@FilledIconButton
+                val loc = if (gps.gpsHasFix) gps.userLat to gps.userLon
+                else currentLocation(context)
+                if (loc != null) {
+                    map.animateCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder()
+                                .target(LatLng(loc.first, loc.second))
+                                .zoom(13.5)
+                                .tilt(60.0)
+                                .build()
+                        )
+                    )
                 }
             },
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(12.dp)
+                .size(48.dp),
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = if (activeTrack == null) Color(0xFFE53935) else Color(0xFFC62828),
-                contentColor = Color.White
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                contentColor = MaterialTheme.colorScheme.onSurface
             )
         ) {
-            Icon(
-                if (activeTrack == null) Icons.Filled.FiberManualRecord else Icons.Filled.Stop,
-                contentDescription = if (activeTrack == null) "شروع ضبط" else "توقف ضبط"
-            )
+            Icon(Icons.Filled.MyLocation, contentDescription = stringResource(R.string.widget_my_location))
         }
 
-        // Recording strip (bottom-center) — same data the 2D map shows.
+        // Recording strip sits above the menu / record row.
         if (activeTrack != null) {
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp),
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 132.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f)
                 ),
@@ -382,7 +347,7 @@ fun Terrain3DScreen(
                     Spacer(Modifier.width(6.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "در حال ضبط مسیر",
+                            stringResource(R.string.recording_now),
                             color = Color(0xFFE53935),
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
@@ -413,7 +378,7 @@ fun Terrain3DScreen(
                             contentColor = Color.White
                         ),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.height(28.dp)
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Icon(
                             Icons.Filled.Stop,
@@ -429,7 +394,8 @@ fun Terrain3DScreen(
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 72.dp) // clears the recording strip
+                    .navigationBarsPadding()
+                    .padding(bottom = 200.dp) // clears the recording strip and the menu row
                     .widthIn(max = 320.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
@@ -459,7 +425,8 @@ fun Terrain3DScreen(
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 72.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 200.dp)
                     .widthIn(max = 320.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
@@ -493,6 +460,54 @@ fun Terrain3DScreen(
                 }
             }
         }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .zIndex(2f)
+                .navigationBarsPadding()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledIconButton(
+                onClick = { showMenu = true },
+                modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
+                Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.nav_menu))
+            }
+            FilledIconButton(
+                onClick = {
+                    if (activeTrack == null) {
+                        if (ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.ACCESS_FINE_LOCATION
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        } else {
+                            mapViewModel.startTracking()
+                        }
+                    } else {
+                        mapViewModel.stopTracking()
+                    }
+                },
+                modifier = Modifier.size(48.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = if (activeTrack == null) Color(0xFFE53935) else Color(0xFFC62828),
+                    contentColor = Color.White
+                )
+            ) {
+                Icon(
+                    if (activeTrack == null) Icons.Filled.FiberManualRecord else Icons.Filled.Stop,
+                    contentDescription = stringResource(
+                        if (activeTrack == null) R.string.start_tracking else R.string.stop_tracking
+                    )
+                )
+            }
+        }
     }
 
     if (showMenu) {
@@ -500,22 +515,22 @@ fun Terrain3DScreen(
             onDismissRequest = { showMenu = false },
             sheetState = sheetState
         ) {
-            MenuRow(Icons.Filled.Timeline, "مسیرهای من") {
+            MenuRow(Icons.Filled.Timeline, stringResource(R.string.saved_tracks)) {
                 onNavigateToTracks()
                 showMenu = false
             }
             HorizontalDivider()
-            MenuRow(Icons.Filled.Group, "انجمن") {
+            MenuRow(Icons.Filled.Group, stringResource(R.string.community_trails)) {
                 onNavigateToCommunity()
                 showMenu = false
             }
             HorizontalDivider()
-            MenuRow(Icons.Filled.Build, "ابزارها") {
+            MenuRow(Icons.Filled.Build, stringResource(R.string.tools)) {
                 onNavigateToTools()
                 showMenu = false
             }
             HorizontalDivider()
-            MenuRow(Icons.Filled.Download, "نقشههای آفلاین") {
+            MenuRow(Icons.Filled.Download, stringResource(R.string.offline_maps)) {
                 onNavigateToOfflineMaps()
                 showMenu = false
             }
@@ -529,8 +544,9 @@ private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label
     Row(
         Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

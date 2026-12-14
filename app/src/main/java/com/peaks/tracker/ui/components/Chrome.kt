@@ -285,7 +285,7 @@ fun MapFab(
     val shape = CircleShape
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(48.dp)
             .shadow(8.dp, shape)
             .clip(shape)
             .background(glassSurfaceColor())

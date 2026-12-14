@@ -757,4 +757,12 @@
     <string name="wx_wind_strong">Strong wind</string>
     <string name="wx_wind_gale">Gale</string>
 
+    <string name="recording_now">Recording track</string>
+    <string name="nav_tracks">Tracks</string>
+    <string name="nav_community">Community</string>
+    <string name="nav_menu">Menu</string>
+    <string name="sky_events">Sky events</string>
+    <string name="sky_events_sub">Meteor showers, planets, and eclipses</string>
+    <string name="offline_maps">Offline maps</string>
+
 </resources>
